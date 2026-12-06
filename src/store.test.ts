@@ -83,6 +83,64 @@ describe("createBalanceStore", () => {
     expect(store.updatedAt()).not.toBeNull();
   });
 
+  test("a remount inside the min age does not re-read; the refresh button and an older round do", async () => {
+    let now = 0;
+    let reads = 0;
+    let failing = false;
+    const store = createBalanceStore({
+      read: async () => {
+        reads += 1;
+        if (failing) {
+          throw new Error("offline");
+        }
+        return nothing();
+      },
+      fetchQuota: echo(),
+      now: () => now,
+    });
+    await store.refresh(10_000);
+    expect(reads).toBe(1);
+
+    now = 5_000;
+    await store.refresh(10_000);
+    expect(reads).toBe(1);
+
+    await store.refresh();
+    expect(reads).toBe(2);
+
+    now = 14_000;
+    await store.refresh(10_000);
+    expect(reads).toBe(2);
+
+    now = 16_000;
+    await store.refresh(10_000);
+    expect(reads).toBe(3);
+  });
+
+  test("a failed read is never fresh enough to skip", async () => {
+    let now = 0;
+    let reads = 0;
+    let failing = true;
+    const store = createBalanceStore({
+      read: async () => {
+        reads += 1;
+        if (failing) {
+          throw new Error("offline");
+        }
+        return nothing();
+      },
+      fetchQuota: echo(),
+      now: () => now,
+    });
+    await store.refresh(10_000);
+    expect(store.readError()).toBe("offline");
+    failing = false;
+    now = 1_000;
+    await store.refresh(10_000);
+    expect(reads).toBe(2);
+    expect(store.readError()).toBeNull();
+  });
+
   test("a failing read keeps the previous rows on screen, says why, and recovers", async () => {
     let fail = false;
     const store = createBalanceStore({

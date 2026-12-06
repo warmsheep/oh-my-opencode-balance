@@ -3,37 +3,13 @@ import { describe, expect, test } from "bun:test";
 import {
   BALANCE_LABEL,
   WINDOW_LABELS,
-  balanceLevel,
   barCells,
+  clip,
   displayWidth,
-  formatClock,
   formatMoney,
   formatPercent,
-  formatReset,
   orderRows,
-  remainingLevel,
 } from "./display";
-
-describe("color bands (ported from oh-my-dashboard)", () => {
-  test.each([
-    [60, "success"],
-    [59.9, "warning"],
-    [20, "warning"],
-    [19.9, "error"],
-    [0, "error"],
-  ] as const)("remaining %s → %s", (remaining, level) => {
-    expect(remainingLevel(remaining)).toBe(level);
-  });
-
-  test.each([
-    [100.01, "success"],
-    [100, "warning"],
-    [20, "warning"],
-    [19.99, "error"],
-  ] as const)("balance %s → %s", (total, level) => {
-    expect(balanceLevel(total)).toBe(level);
-  });
-});
 
 describe("barCells", () => {
   test.each([
@@ -56,14 +32,6 @@ describe("labels", () => {
   });
 });
 
-describe("formatMoney", () => {
-  test("known currencies get a symbol, unknown ones a prefixed code", () => {
-    expect(formatMoney({ total: 1234.5, currency: "CNY" })).toBe("¥1,234.50");
-    expect(formatMoney({ total: 3, currency: "USD" })).toBe("$3.00");
-    expect(formatMoney({ total: 1, currency: "EUR" })).toBe("EUR 1.00");
-  });
-});
-
 describe("formatPercent", () => {
   test.each([
     [67, false, "67%"],
@@ -79,24 +47,6 @@ describe("formatPercent", () => {
   });
 });
 
-describe("formatReset", () => {
-  const epoch = Date.UTC(2026, 0, 1);
-  const after = (ms: number) => new Date(epoch + ms).toISOString();
-  const cases: Array<[string | null, number, string]> = [
-    [null, epoch, ""],
-    ["not a date", epoch, ""],
-    [after(0), epoch, "即将重置"],
-    [after(30_000), epoch, "1分钟后重置"],
-    [after(30 * 60_000), epoch, "30分钟后重置"],
-    [after(90 * 60_000), epoch, "1小时后重置"],
-    [after(26 * 60 * 60_000), epoch, "1天2小时后重置"],
-    [after(8 * 24 * 60 * 60_000), epoch, "8天后重置"],
-  ];
-  test.each(cases)("%s (now %s) → %s", (iso, now, text) => {
-    expect(formatReset(iso, now)).toBe(text);
-  });
-});
-
 describe("displayWidth", () => {
   test("counts CJK and full-width characters as two columns", () => {
     expect(displayWidth("abc")).toBe(3);
@@ -105,10 +55,21 @@ describe("displayWidth", () => {
   });
 });
 
-describe("formatClock", () => {
-  test("pads hours and minutes in local time", () => {
-    expect(formatClock(new Date(2026, 0, 2, 9, 5).getTime())).toBe("09:05");
-    expect(formatClock(new Date(2026, 11, 31, 23, 59).getTime())).toBe("23:59");
+describe("clip", () => {
+  test("leaves short text alone and cuts long text at the end with an ellipsis", () => {
+    expect(clip("接口返回 HTTP 401", 20)).toBe("接口返回 HTTP 401");
+    // 26 columns, 25 for the kept text: "接口返回 HTTP 401（Cookie" is exactly 25.
+    expect(clip("接口返回 HTTP 401（Cookie 可能已过期）", 26)).toBe("接口返回 HTTP 401（Cookie…");
+    expect(clip("网络请求超时，请检查网络连接", 26)).toBe("网络请求超时，请检查网络…");
+    expect(clip("", 4)).toBe("");
+  });
+});
+
+describe("formatMoney", () => {
+  test("known currencies get a symbol, unknown ones a prefixed code", () => {
+    expect(formatMoney({ total: 1234.5, currency: "CNY" })).toBe("¥1,234.50");
+    expect(formatMoney({ total: 3, currency: "USD" })).toBe("$3.00");
+    expect(formatMoney({ total: 1, currency: "EUR" })).toBe("EUR 1.00");
   });
 });
 

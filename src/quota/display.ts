@@ -1,22 +1,9 @@
 /**
- * Pure display helpers for the panel: color bands, bar math and number/time formatting.
- * The color bands are ported from oh-my-dashboard so both tools grade the same numbers alike.
+ * Pure display helpers for the sidebar block: bar math and number formatting.
  */
 import type { Balance, WindowKind } from "./types";
 
-export type Level = "success" | "warning" | "error";
-
-/** Remaining-percent band: ≥60 green, 20–60 yellow, <20 red. */
-export function remainingLevel(remaining: number): Level {
-  return remaining >= 60 ? "success" : remaining >= 20 ? "warning" : "error";
-}
-
-/** Balance band for absolute amounts: >100 green, 20–100 yellow, <20 red. */
-export function balanceLevel(total: number): Level {
-  return total > 100 ? "success" : total >= 20 ? "warning" : "error";
-}
-
-/** Row labels — the three windows the panel always shows in this order, plus the balance row. */
+/** Row labels — the three windows always shown in this order, plus the balance row. */
 export const WINDOW_LABELS: Record<WindowKind, string> = { "5h": "5h", weekly: "7d", monthly: "30d" };
 export const BALANCE_LABEL = "余额";
 
@@ -33,6 +20,14 @@ export function barCells(remaining: number, width: number): { filled: number; em
   return { filled, empty: Math.max(0, width - filled) };
 }
 
+/**
+ * Whole-percent text, rounded down: 19.9% must not read as "20%" while it is nearly spent,
+ * and 99.7% must never claim a full window.
+ */
+export function formatPercent(remaining: number, stale = false): string {
+  return `${stale ? "~" : ""}${Math.floor(Math.max(0, remaining))}%`;
+}
+
 const CURRENCY_SYMBOLS: Record<string, string> = { CNY: "¥", USD: "$" };
 
 /** `¥1,234.00`; unknown ISO codes fall back to a prefixed code (`EUR 1,234.00`). */
@@ -40,38 +35,6 @@ export function formatMoney({ total, currency }: Balance): string {
   const symbol = CURRENCY_SYMBOLS[currency] ?? `${currency} `;
   const amount = total.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return `${symbol}${amount}`;
-}
-
-/**
- * Whole-percent text, rounded down: 19.9% must not read as "20%" while it is graded red,
- * and 99.7% must never claim a full window.
- */
-export function formatPercent(remaining: number, stale = false): string {
-  return `${stale ? "~" : ""}${Math.floor(Math.max(0, remaining))}%`;
-}
-
-/** Relative reset time ("3小时后重置"); "" when unknown, "即将重置" when the timestamp has passed. */
-export function formatReset(iso: string | null, nowMs: number): string {
-  if (iso === null) {
-    return "";
-  }
-  const diff = new Date(iso).getTime() - nowMs;
-  if (!Number.isFinite(diff)) {
-    return "";
-  }
-  if (diff <= 0) {
-    return "即将重置";
-  }
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) {
-    return `${Math.max(minutes, 1)}分钟后重置`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return `${hours}小时后重置`;
-  }
-  const days = Math.floor(hours / 24);
-  return days < 7 ? `${days}天${hours % 24}小时后重置` : `${days}天后重置`;
 }
 
 const WIDE_CHAR = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}|[\u3000-\u303F\uFF00-\uFFEF]/u;
@@ -85,11 +48,23 @@ export function displayWidth(text: string): number {
   return width;
 }
 
-/** Local `HH:mm` clock for the "updated at" caption. */
-export function formatClock(ms: number): string {
-  const date = new Date(ms);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+/**
+ * `text` cut to `maxColumns` with a trailing ellipsis, keeping the start — for a failure
+ * message the start (the HTTP status) is what matters. The renderer's own truncation cuts
+ * the middle out instead.
+ */
+export function clip(text: string, maxColumns: number): string {
+  if (displayWidth(text) <= maxColumns) {
+    return text;
+  }
+  let kept = "";
+  for (const character of text) {
+    if (displayWidth(kept + character) > maxColumns - 1) {
+      break;
+    }
+    kept += character;
+  }
+  return `${kept}…`;
 }
 
 /** The same rows with the one speaking for `providerID` moved to the front (order otherwise kept). */

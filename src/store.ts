@@ -27,8 +27,11 @@ export interface BalanceStore {
   loading: Accessor<boolean>;
   /** Why the last round could not even read the connected providers; null when it could. */
   readError: Accessor<string | null>;
-  /** Runs one round. Calls made while a round is in flight join that round. */
-  refresh: () => Promise<void>;
+  /**
+   * Runs one round. Calls made while a round is in flight join that round. With `minAgeMs`
+   * (> 0) a last successful round younger than that is fresh enough and nothing is requested.
+   */
+  refresh: (minAgeMs?: number) => Promise<void>;
 }
 
 export function createBalanceStore(deps: StoreDependencies): BalanceStore {
@@ -43,9 +46,13 @@ export function createBalanceStore(deps: StoreDependencies): BalanceStore {
   let lastGood: ReadonlyMap<string, LastGood> = new Map();
   let inFlight: Promise<void> | null = null;
 
-  const refresh = (): Promise<void> => {
+  const refresh = (minAgeMs = 0): Promise<void> => {
     if (inFlight) {
       return inFlight;
+    }
+    const lastRoundAt = updatedAt();
+    if (minAgeMs > 0 && readError() === null && lastRoundAt !== null && now() - lastRoundAt < minAgeMs) {
+      return Promise.resolve();
     }
     inFlight = (async () => {
       setLoading(true);
