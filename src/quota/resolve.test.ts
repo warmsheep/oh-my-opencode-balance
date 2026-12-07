@@ -99,10 +99,27 @@ describe("resolveSources", () => {
   test("OAuth-only and unknown providers are reported unsupported", () => {
     const resolved = resolveSources({
       ...base,
-      providers: [provider("openai", { integrationID: "openai" }), provider("minimax-cn-coding-plan", { activation: "enabled" })],
+      providers: [provider("openai", { integrationID: "openai" }), provider("zai-coding-plan", { activation: "enabled" })],
     });
     expect(resolved.sources).toEqual([]);
-    expect(resolved.unsupported).toEqual(["OPENAI", "MINIMAX-CN-CODING-PLAN"]);
+    expect(resolved.unsupported).toEqual(["OPENAI", "ZAI-CODING-PLAN"]);
+  });
+
+  test("each MiniMax platform resolves through its own integration to its own adapter", () => {
+    const resolved = resolveSources({
+      ...base,
+      integrations: [
+        integration("minimax-cn-coding-plan", [credentialConnection("c-minimax-cn")]),
+        integration("minimax-coding-plan", [credentialConnection("c-minimax")]),
+      ],
+      credentials: [...base.credentials, key("c-minimax-cn", "minimax-cn-coding-plan", "sk-cn"), key("c-minimax", "minimax-coding-plan", "sk-global")],
+      providers: [provider("minimax-cn-coding-plan"), provider("minimax-coding-plan")],
+    });
+    expect(resolved.sources.map((source) => [source.id, source.label, source.secret])).toEqual([
+      ["minimax-cn", "MINIMAX-CN-CODING-PLAN", "sk-cn"],
+      ["minimax", "MINIMAX-CODING-PLAN", "sk-global"],
+    ]);
+    expect(resolved.unsupported).toEqual([]);
   });
 
   test("skips disabled providers and providers that are merely listed without a connection", () => {

@@ -8,7 +8,15 @@
  * are reported as unsupported so the panel can say why they are missing.
  */
 import type { CredentialEntry, ConnectionInfo, IntegrationInfo, ProviderInfo } from "@opencode/client";
-import { fetchDeepSeek, fetchGlm, fetchKimi, fetchMimo, fetchOpencodeGo } from "./adapters";
+import {
+  fetchDeepSeek,
+  fetchGlm,
+  fetchKimi,
+  fetchMinimax,
+  fetchMinimaxGlobal,
+  fetchMimo,
+  fetchOpencodeGo,
+} from "./adapters";
 import { cleanText, type Net } from "./net";
 import type { AdapterResult } from "./types";
 
@@ -29,6 +37,9 @@ const KEY_ADAPTERS: readonly Adapter[] = [
   { id: "glm", integrations: ["zhipuai-coding-plan"], fetch: fetchGlm },
   { id: "deepseek", integrations: ["deepseek"], fetch: fetchDeepSeek },
   { id: "opencode-go", integrations: ["opencode-go", "opencode"], fetch: fetchOpencodeGo },
+  // One adapter per platform: the same path, but each plan's key only its own platform accepts.
+  { id: "minimax-cn", integrations: ["minimax-cn-coding-plan"], fetch: fetchMinimax },
+  { id: "minimax", integrations: ["minimax-coding-plan"], fetch: fetchMinimaxGlobal },
 ];
 
 /**
@@ -48,6 +59,8 @@ const ADAPTER_LABELS: Record<string, string> = {
   glm: "GLM",
   deepseek: "DeepSeek",
   "opencode-go": "OpenCode Go",
+  "minimax-cn": "MiniMax",
+  minimax: "MiniMax",
   [MIMO_ID]: "MiMo",
 };
 

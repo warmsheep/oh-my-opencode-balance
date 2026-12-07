@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { fetchDeepSeek, fetchGlm, fetchKimi, fetchMimo, fetchOpencodeGo } from "./adapters";
+import { fetchDeepSeek, fetchGlm, fetchKimi, fetchMinimax, fetchMinimaxGlobal, fetchMimo, fetchOpencodeGo } from "./adapters";
 import { type Fetch, type Net } from "./net";
 
 const net = (fetchFn: Fetch): Net => ({ fetch: fetchFn, timeoutMs: 1_000 });
@@ -126,6 +126,85 @@ describe("fetchGlm", () => {
     await expect(
       fetchGlm(net(() => Promise.resolve(new Response("<html>gateway error</html>"))), "k"),
     ).rejects.toThrow("接口返回了无法解析的内容");
+  });
+});
+
+describe("fetchMinimax", () => {
+  const body = {
+    model_remains: [
+      // The video category keeps a quota of its own: it must not pass for coding usage.
+      { model_name: "video", current_interval_remaining_percent: 1, current_weekly_remaining_percent: 2 },
+      {
+        model_name: "general",
+        start_time: 1780279200000,
+        end_time: 1780297200000,
+        current_interval_status: 1,
+        current_interval_remaining_percent: 37.5,
+        current_weekly_remaining_percent: 80,
+        weekly_end_time: 1780668000000,
+        interval_boost_permille: 1000,
+      },
+    ],
+    base_resp: { status_code: 0, status_msg: "" },
+  };
+
+  test("maps the general category's interval and weekly remaining percent; resets from epoch ms", async () => {
+    expect(await fetchMinimax(respond(body), "k")).toEqual({
+      plan: null,
+      balance: null,
+      windows: [
+        {
+          kind: "5h",
+          usedPercent: 62.5,
+          remainingPercent: 37.5,
+          used: null,
+          limit: null,
+          remaining: null,
+          resetAt: new Date(1780297200000).toISOString(),
+        },
+        {
+          kind: "weekly",
+          usedPercent: 20,
+          remainingPercent: 80,
+          used: null,
+          limit: null,
+          remaining: null,
+          resetAt: new Date(1780668000000).toISOString(),
+        },
+      ],
+    });
+  });
+
+  // As seen live from a key without a subscription: HTTP 200, the failure only in the body.
+  test("a non-zero base_resp status is an error, not a plan without data", async () => {
+    await expect(
+      fetchMinimax(respond({ model_remains: null, base_resp: { status_code: 2062, status_msg: "no active subscription" } }), "k"),
+    ).rejects.toThrow("接口错误：no active subscription");
+    await expect(fetchMinimax(respond({ base_resp: { status_code: 1004 } }), "k")).rejects.toThrow("接口错误：status 1004");
+  });
+
+  test("a window without a usable percent is left out; an empty success has no windows", async () => {
+    const partial = await fetchMinimax(respond({ ...body, model_remains: [{ model_name: "general", current_weekly_remaining_percent: "55" }] }), "k");
+    expect(partial.windows).toEqual([expect.objectContaining({ kind: "weekly", remainingPercent: 55, usedPercent: 45, resetAt: null })]);
+    expect(await fetchMinimax(respond({ model_remains: null, base_resp: { status_code: 0 } }), "k")).toEqual({
+      plan: null,
+      windows: [],
+      balance: null,
+    });
+  });
+
+  test("sends the key as Bearer: the CN plan to minimaxi.com, the international plan to minimax.io", async () => {
+    const seen: string[] = [];
+    let headers: Record<string, string> | undefined;
+    const n = net((url, init) => {
+      seen.push(String(url));
+      headers = init?.headers as Record<string, string>;
+      return Promise.resolve(jsonRes(body));
+    });
+    await fetchMinimax(n, "k");
+    await fetchMinimaxGlobal(n, "k");
+    expect(seen).toEqual(["https://www.minimaxi.com/v1/token_plan/remains", "https://www.minimax.io/v1/token_plan/remains"]);
+    expect(headers?.Authorization).toBe("Bearer k");
   });
 });
 

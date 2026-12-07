@@ -1,8 +1,8 @@
 /**
  * Quota adapters for the vendors oh-my-dashboard's quotaService already knows how to query,
  * ported one-for-one (same endpoints, same response mapping) so both tools report the same
- * numbers. Every adapter throws an `Error` whose message is the user-facing Chinese text;
- * the caller turns that into the row's `error` field.
+ * numbers — plus MiniMax, which is queried here first. Every adapter throws an `Error` whose
+ * message is the user-facing Chinese text; the caller turns that into the row's `error` field.
  */
 import {
   asRecord,
@@ -22,6 +22,9 @@ const GLM_QUOTA_URL = "https://open.bigmodel.cn/api/monitor/usage/quota/limit";
 const MIMO_API_BASE = "https://platform.xiaomimimo.com/api/v1";
 const DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance";
 const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+const MINIMAX_QUOTA_URL = "https://www.minimaxi.com/v1/token_plan/remains";
+/** The same endpoint on MiniMax's international platform, where the global plan's keys live. */
+const MINIMAX_GLOBAL_QUOTA_URL = "https://www.minimax.io/v1/token_plan/remains";
 
 /** One GET → JSON with the per-request timeout; non-2xx and broken bodies throw friendly messages. */
 async function getJson(net: Net, url: string, headers: Record<string, string>): Promise<unknown> {
@@ -208,6 +211,55 @@ export async function fetchGlm(net: Net, apiKey: string): Promise<AdapterResult>
   const plan = typeof data.level === "string" ? cleanText(data.level, 40) : null;
   return { plan, windows, balance: null };
 }
+
+// ---------------------------------------------------------------------------
+// MiniMax Coding Plan — GET /v1/token_plan/remains: remaining percentages for the 5-hour and
+// weekly window, sent in an HTTP-200 body whose `base_resp` says whether the call succeeded.
+// ---------------------------------------------------------------------------
+
+async function fetchMinimaxAt(net: Net, apiKey: string, url: string): Promise<AdapterResult> {
+  const payload = asRecord(
+    await getJson(net, url, { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }),
+  );
+  // Only status 0 is success: a key without a subscription answers HTTP 200 with 2062.
+  const base = asRecord(payload.base_resp);
+  const code = toFiniteNumber(base.status_code);
+  if (code !== null && code !== 0) {
+    const detail = typeof base.status_msg === "string" ? cleanText(base.status_msg) : "";
+    throw new Error(`接口错误：${detail || `status ${code}`}`);
+  }
+  const remains = Array.isArray(payload.model_remains) ? payload.model_remains.map(asRecord) : [];
+  // Coding usage is the `general` category; the others (video…) keep a quota of their own.
+  const general = remains.find((item) => item.model_name === "general") ?? remains[0];
+  const windows: QuotaWindow[] = [];
+  for (const [kind, percentField, endField] of [
+    ["5h", "current_interval_remaining_percent", "end_time"],
+    ["weekly", "current_weekly_remaining_percent", "weekly_end_time"],
+  ] as const) {
+    const remainingPercent = toFiniteNumber(general?.[percentField]);
+    if (remainingPercent === null) {
+      continue;
+    }
+    windows.push({
+      kind,
+      usedPercent: clampPercent(100 - remainingPercent),
+      remainingPercent: clampPercent(remainingPercent),
+      used: null,
+      limit: null,
+      remaining: null,
+      resetAt: toIsoOrNull(general?.[endField]),
+    });
+  }
+  return { plan: null, windows, balance: null };
+}
+
+/** The plan on MiniMax's CN platform (opencode integration `minimax-cn-coding-plan`). */
+export const fetchMinimax = (net: Net, apiKey: string): Promise<AdapterResult> =>
+  fetchMinimaxAt(net, apiKey, MINIMAX_QUOTA_URL);
+
+/** The plan on MiniMax's international platform (opencode integration `minimax-coding-plan`). */
+export const fetchMinimaxGlobal = (net: Net, apiKey: string): Promise<AdapterResult> =>
+  fetchMinimaxAt(net, apiKey, MINIMAX_GLOBAL_QUOTA_URL);
 
 // ---------------------------------------------------------------------------
 // DeepSeek — pay-as-you-go: the only programmatic source is GET /user/balance.

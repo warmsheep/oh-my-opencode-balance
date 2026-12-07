@@ -89,13 +89,15 @@ bun run build
 | --- | --- | --- | --- |
 | Kimi For Coding | `kimi-code-plan-cn` | 5h / 7d / 30d | `api.kimi.com/coding/v1/usages` |
 | 智谱 Coding Plan（GLM） | `zhipuai-coding-plan` | 5h / 7d / 30d | `open.bigmodel.cn/api/monitor/usage/quota/limit` |
+| MiniMax Coding Plan | `minimax-cn-coding-plan`（国内）、`minimax-coding-plan`（国际版） | 5h / 7d | `www.minimaxi.com/v1/token_plan/remains`（国际版为 `www.minimax.io`） |
 | OpenCode Go | `opencode-go`、`opencode` | 5h / 7d / 30d | `opencode.ai/zen/go/v1/usage` |
 | DeepSeek | `deepseek` | 余额 | `api.deepseek.com/user/balance` |
 | 小米 MiMo | `xiaomi-token-plan-cn` | 30d / 余额 | `platform.xiaomimimo.com/api/v1`（需额外配置，见下） |
 
 - **MiMo** 没有能用 API Key 查询的接口，需要登录[控制台](https://platform.xiaomimimo.com)后的 Cookie。本插件直接复用 [oh-my-dashboard](https://github.com/warmsheep/oh-my-dashboard) 保存在 `~/.config/opencode/quota.json` 里的 `mimo.cookie`；没有这个文件时不显示 MiMo。
 - 未订阅 OpenCode Go 的工作区（接口返回 403）按「暂无数据」显示。
-- **尚未支持**：OpenAI、GitHub Copilot 等 OAuth 登录的供应商（没有可用的额度接口），以及 MiniMax、Z.AI 国际版（`zai-coding-plan`）等。
+- **MiniMax** 只能用订阅套餐的 Key 查询，按量付费的 API Key 不行；没有有效订阅时显示 `!` 和 `0%?`。
+- **尚未支持**：OpenAI、GitHub Copilot 等 OAuth 登录的供应商（没有可用的额度接口），以及 Z.AI 国际版（`zai-coding-plan`）等。
 
 细则：
 
@@ -174,4 +176,4 @@ src/
 
 [MIT](LICENSE)
 
-额度与余额的查询逻辑移植自同作者的 [oh-my-dashboard](https://github.com/warmsheep/oh-my-dashboard)（VSCode 扩展）的 `quotaService`。
+除 MiniMax 外，额度与余额的查询逻辑移植自同作者的 [oh-my-dashboard](https://github.com/warmsheep/oh-my-dashboard)（VSCode 扩展）的 `quotaService`。
