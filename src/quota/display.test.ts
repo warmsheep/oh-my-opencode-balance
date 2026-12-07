@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import {
   BALANCE_LABEL,
+  SHOW_MARK,
+  HIDE_MARK,
   UNKNOWN_LABEL,
   UNKNOWN_PERCENT,
   WINDOW_LABELS,
@@ -31,6 +33,10 @@ describe("labels", () => {
     expect(WINDOW_LABELS).toEqual({ "5h": "5h", weekly: "7d", monthly: "30d" });
     expect(BALANCE_LABEL).toBe("余额");
     expect([UNKNOWN_LABEL, UNKNOWN_PERCENT]).toEqual(["额度", "0%?"]);
+  });
+
+  test("the show/hide marks are one cell each", () => {
+    expect([displayWidth(HIDE_MARK), displayWidth(SHOW_MARK)]).toEqual([1, 1]);
   });
 });
 
@@ -67,12 +73,12 @@ describe("displayWidth", () => {
 
 describe("orderRows", () => {
   const rows = [
-    { providerIDs: ["opencode", "opencode-go"] },
-    { providerIDs: ["kimi-code-plan-cn"] },
-    { providerIDs: ["deepseek"] },
+    { id: "opencode-go", providerIDs: ["opencode", "opencode-go"] },
+    { id: "kimi", providerIDs: ["kimi-code-plan-cn"] },
+    { id: "deepseek", providerIDs: ["deepseek"] },
   ];
 
-  test("moves the current provider's row to the front and leaves the rest in order", () => {
+  test("by default the current provider's row moves to the front and the rest keep their order", () => {
     expect(orderRows(rows, "deepseek").map((row) => row.providerIDs[0])).toEqual(["deepseek", "opencode", "kimi-code-plan-cn"]);
   });
 
@@ -82,5 +88,14 @@ describe("orderRows", () => {
     expect(orderRows(rows, "openai")).toEqual(rows);
     expect(orderRows(rows, undefined)).toEqual(rows);
     expect(rows.map((row) => row.providerIDs[0])).toEqual(["opencode", "kimi-code-plan-cn", "deepseek"]);
+  });
+
+  test("a saved order replaces the default, the current provider's row included", () => {
+    const ids = (providerID: string | undefined, order: string[]) => orderRows(rows, providerID, order).map((row) => row.id);
+    expect(ids("deepseek", ["kimi", "deepseek", "opencode-go"])).toEqual(["kimi", "deepseek", "opencode-go"]);
+    // Rows the order does not list come last in default order; the order itself is never touched.
+    const order = ["deepseek"];
+    expect(ids("opencode-go", order)).toEqual(["deepseek", "opencode-go", "kimi"]);
+    expect(order).toEqual(["deepseek"]);
   });
 });

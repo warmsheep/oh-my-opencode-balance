@@ -1,23 +1,26 @@
 /**
- * The sidebar block: a header row that toggles between the current provider and every
- * provider, with a refresh button at its right edge, above one compact block per provider.
- * It sits in the session sidebar next to the other plugins' blocks — plain single-row text,
- * no frame of its own — and is therefore on screen for as long as the sidebar is.
+ * The sidebar block: a header row that toggles between the providers that are not hidden and
+ * every provider, with a refresh button at its right edge, above one compact block per listed
+ * provider; a provider's show/hide mark sits between its status glyph and its name. The block
+ * sits in the session sidebar next to the other plugins' blocks — plain single-row text, no
+ * frame of its own — and is therefore on screen for as long as the sidebar is.
  *
  * Only neutral grays are used: the default text color, the theme's muted gray, and a lighter
  * gray derived from it for the spent part of a bar. Provider rows are told apart by glyphs
- * (• normal, · no data, ! failed) and by `0%?`, never by color; the provider in use is simply
- * the first one. Providers that cannot be queried are not listed, and failure reasons are
- * never shown.
+ * (• normal, · no data, ! failed) and by `0%?`, never by color; the provider in use is the
+ * first one until the user drags the blocks into an order of their own. Providers that cannot
+ * be queried are not listed, and failure reasons are never shown.
  */
 import type { ResolvedTheme } from "@opencode/theme/tui";
 import { MouseButton, RGBA, type MouseEvent } from "@opentui/core";
-import { For, Show, createMemo, onCleanup } from "solid-js";
+import { For, Index, Show, createMemo, onCleanup } from "solid-js";
 
 import type { CurrentModel } from "./current";
 import {
   BALANCE_LABEL,
   BAR_BLOCK,
+  HIDE_MARK,
+  SHOW_MARK,
   UNKNOWN_LABEL,
   UNKNOWN_PERCENT,
   WINDOW_LABELS,
@@ -80,13 +83,48 @@ const activate = (action: () => void) => (event: MouseEvent) => {
   }
 };
 
+/**
+ * A button inside a draggable block: the press stops at the button, so it is no drag handle,
+ * and only a release on the very cell that was pressed activates it.
+ */
+const pressButton = (action: () => void) => {
+  let pressed: { x: number; y: number } | null = null;
+  return {
+    onMouseDown: (event: MouseEvent) => {
+      event.stopPropagation();
+      pressed = { x: event.x, y: event.y };
+    },
+    onMouseUp: (event: MouseEvent) => {
+      const at = pressed;
+      pressed = null;
+      if (at !== null && event.button === MouseButton.LEFT && event.x === at.x && event.y === at.y) {
+        action();
+      }
+    },
+  };
+};
+
+/** `shown` in its new order, laid over `all`: the rows that are not on screen keep their places. */
+const over = (all: readonly string[], shown: readonly string[]): string[] => {
+  let next = 0;
+  return all.map((id) => (shown.includes(id) ? shown[next++] : id));
+};
+
 export function QuotaSidebar(props: {
   store: BalanceStore;
   current: () => CurrentModel | undefined;
   theme: () => ResolvedTheme;
-  /** True lists every provider; false only the one in use. */
+  /** True lists every provider; false only those that are not hidden. */
   expanded: () => boolean;
   toggle: () => void;
+  /** Row ids that are hidden: not listed while the block is collapsed. Empty or missing hides nothing. */
+  hidden: () => readonly string[] | undefined;
+  /** Hides a provider, or shows it again. */
+  toggleHidden: (id: string) => void;
+  /** Row ids in the order the user dragged them into; empty or missing means the default order. */
+  order: () => readonly string[] | undefined;
+  /** Keeps the order a drag left behind. */
+  reorder: (ids: readonly string[]) => void;
   /** Subscribe to server announcements about connected providers; returns the unsubscribe function. */
   watch: (handler: () => void) => () => void;
 }) {
@@ -102,15 +140,57 @@ export function QuotaSidebar(props: {
   const currentProviderID = () => props.current()?.providerID;
   const speaksFor = (row: ProviderQuota, id: string | undefined): boolean =>
     id !== undefined && row.providerIDs.includes(id);
-  const allRows = createMemo(() => orderRows(store.rows(), currentProviderID()));
-  // Collapsed: only the block of the provider in use (the first one, when it exists).
+  const isHidden = (row: ProviderQuota): boolean => (props.hidden() ?? []).includes(row.id);
+  const allRows = createMemo(() => orderRows(store.rows(), currentProviderID(), props.order()));
+  // Expanded lists every provider; collapsed only those not hidden.
   const visibleRows = createMemo(() => {
     const all = allRows();
-    if (props.expanded()) {
-      return all;
-    }
-    return all.length > 0 && speaksFor(all[0], currentProviderID()) ? [all[0]] : [];
+    return props.expanded() ? all : all.filter((row) => !isHidden(row));
   });
+
+  /**
+   * The drag under way: the pressed block's position among the blocks on screen, the on-screen
+   * row ids in the order the drag is turning them into, every row id (hidden ones included, so
+   * a saved order keeps them in place), and the bottom edge of each on-screen block as laid out
+   * at the press. The cursor is mapped against that layout — the one the user saw when they
+   * pressed — because the preview it drives keeps moving blocks under the cursor.
+   */
+  let drag: { index: number; all: string[]; shown: string[]; bottoms: number[] } | null = null;
+  const startDrag = (event: MouseEvent) => {
+    const block = event.currentTarget;
+    if (event.button !== MouseButton.LEFT || block === null) {
+      return;
+    }
+    const siblings = block.parent?.getChildrenSortedByPrimaryAxis() ?? [];
+    const index = siblings.indexOf(block);
+    if (index === -1) {
+      return;
+    }
+    drag = {
+      index,
+      all: allRows().map((row) => row.id),
+      shown: visibleRows().map((row) => row.id),
+      bottoms: siblings.map((sibling) => sibling.screenY + sibling.height),
+    };
+  };
+  const dragTo = (event: MouseEvent) => {
+    if (drag === null) {
+      return;
+    }
+    // The block under the cursor is the first whose bottom edge is below it; past the last one, the last.
+    const hit = drag.bottoms.findIndex((bottom) => event.y < bottom);
+    const index = hit === -1 ? drag.bottoms.length - 1 : hit;
+    if (index === drag.index) {
+      return;
+    }
+    const [id] = drag.shown.splice(drag.index, 1);
+    drag.shown.splice(index, 0, id);
+    drag.index = index;
+    props.reorder(over(drag.all, drag.shown));
+  };
+  const endDrag = () => {
+    drag = null;
+  };
   const busy = () => {
     if (store.updatedAt() === null) {
       return store.loading() ? "查询中…" : "";
@@ -159,9 +239,21 @@ export function QuotaSidebar(props: {
       <Show when={nothingConnected()}>
         <text fg={palette().muted}>未检测到已连接的供应商</text>
       </Show>
-      <For each={visibleRows()}>
-        {(quota) => <ProviderBlock quota={quota} palette={palette()} />}
-      </For>
+      {/* The blocks' own column: its children are exactly the blocks, in display order. */}
+      <box flexDirection="column" onMouseDrag={dragTo} onMouseUp={endDrag} onMouseDragEnd={endDrag}>
+        {/* A place, not a provider, owns its block: a drag changes what a place shows, it moves no node. */}
+        <Index each={visibleRows()}>
+          {(quota) => (
+            <ProviderBlock
+              quota={quota}
+              hidden={() => isHidden(quota())}
+              palette={palette()}
+              onMouseDown={startDrag}
+              toggleHidden={() => props.toggleHidden(quota().id)}
+            />
+          )}
+        </Index>
+      </box>
       <Show when={currentUnsupported()}>
         <text fg={palette().muted}>当前供应商无额度信息</text>
       </Show>
@@ -188,17 +280,38 @@ function QuotaRow(props: { label: string; cells: { filled: number; empty: number
   );
 }
 
-function ProviderBlock(props: { quota: ProviderQuota; palette: Palette }) {
-  const quota = () => props.quota;
+function ProviderBlock(props: {
+  /** The provider this block's place shows right now. */
+  quota: () => ProviderQuota;
+  /** True while the provider is hidden. */
+  hidden: () => boolean;
+  palette: Palette;
+  /** A press anywhere else in the block may turn into a drag of the block. */
+  onMouseDown: (event: MouseEvent) => void;
+  toggleHidden: () => void;
+}) {
+  const quota = props.quota;
+  const toggle = pressButton(props.toggleHidden);
   const windows = () => quota().windows.filter((window) => remainingPercent(window) !== null);
   // Failed, or the API reported nothing usable: both read as "0%?" — the reason is not shown.
   const unknown = () => quota().error !== null || (windows().length === 0 && quota().balance === null);
   const glyph = () => (quota().error !== null ? "!" : unknown() ? "·" : "•");
   return (
-    <box flexDirection="column">
+    <box flexDirection="column" onMouseDown={props.onMouseDown}>
       <box flexDirection="row" gap={1}>
         <text fg={props.palette.muted} width={1} flexShrink={0} wrapMode="none">
           {glyph()}
+        </text>
+        {/* After the status glyph, before the name: `-` while listed, `+` while hidden. */}
+        <text
+          fg={props.palette.muted}
+          width={1}
+          flexShrink={0}
+          wrapMode="none"
+          onMouseDown={toggle.onMouseDown}
+          onMouseUp={toggle.onMouseUp}
+        >
+          {props.hidden() ? SHOW_MARK : HIDE_MARK}
         </text>
         <text fg={props.palette.text} flexShrink={1} minWidth={0} wrapMode="none" truncate>
           {quota().label}

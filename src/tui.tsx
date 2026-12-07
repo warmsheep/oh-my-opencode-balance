@@ -37,8 +37,10 @@ export default Plugin.define({
     const store = createBalanceStore({ read: () => readConnectedProviders(context) });
     const current = createMemo(() => currentModel(context));
     const currentLocation = () => context.location ?? context.data.location.default();
-    // "Every provider" or "only the one in use": the host persists this across restarts.
-    const [sidebar, updateSidebar] = context.storage.store("sidebar", { initial: { expanded: false } });
+    // Which providers are listed, in what order and which are hidden: the host persists all of it across restarts.
+    const [sidebar, updateSidebar] = context.storage.store("sidebar", {
+      initial: { expanded: false, order: [] as string[], hidden: [] as string[] },
+    });
 
     context.ui.slot({
       append: "sidebar.content",
@@ -51,6 +53,20 @@ export default Plugin.define({
           toggle={() =>
             void updateSidebar((draft) => {
               draft.expanded = !draft.expanded;
+            })
+          }
+          order={() => sidebar.order}
+          reorder={(order) =>
+            void updateSidebar((draft) => {
+              draft.order = [...order];
+            })
+          }
+          hidden={() => sidebar.hidden}
+          toggleHidden={(id) =>
+            void updateSidebar((draft) => {
+              // A state stored before hiding existed has no list yet.
+              const hidden = draft.hidden ?? [];
+              draft.hidden = hidden.includes(id) ? hidden.filter((row) => row !== id) : [...hidden, id];
             })
           }
           watch={(handler) => watchConnections(context.data, currentLocation, handler)}

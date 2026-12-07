@@ -6,7 +6,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createSignal } from "solid-js";
 
 import type { CurrentModel } from "./current";
-import { displayWidth } from "./quota/display";
+import { SHOW_MARK, HIDE_MARK, displayWidth } from "./quota/display";
 import type { ResolveInput } from "./quota/resolve";
 import type { ProviderQuota, QuotaWindow } from "./quota/types";
 import { QuotaSidebar, lighten, paletteOf } from "./sidebar";
@@ -99,15 +99,43 @@ const quotaRow = (label: string, remaining: number, percent = `${Math.floor(rema
 };
 const unknownRow = quotaRow("额度", 0, "0%?");
 const headerRowText = (arrow: string): string => `  ${arrow} ${TITLE}${" ".repeat(BLOCK_WIDTH - 2 - TITLE.length - 1)}↻`;
+/** The column of the show/hide mark: after the sidebar's padding, the status glyph and the gap. */
+const MARK_COLUMN = 4;
+/** A provider's name row as captured: the status glyph, the mark, then the name. */
+const nameRow = (mark: string, row: string): string => `  ${row[0]} ${mark} ${row.slice(2)}`;
+
+/** Each provider's id by the name its block shows. */
+const LABELS: Record<string, string> = {
+  kimi: "Kimi For Coding",
+  mimo: "Xiaomi Token Plan",
+  glm: "Zhipu AI Coding Plan",
+  deepseek: "DeepSeek",
+};
+/** The ids of the providers a frame lists, top to bottom; the ones it does not list are left out. */
+const listedIn = (frame: string): string[] =>
+  Object.entries(LABELS)
+    .map(([id, label]) => [frame.indexOf(label), id] as const)
+    .filter(([index]) => index !== -1)
+    .sort((a, b) => a[0] - b[0])
+    .map(([, id]) => id);
 
 async function mount(input: {
   rows: ProviderQuota[];
   read?: () => Promise<ResolveInput>;
   current?: CurrentModel;
   expanded?: boolean;
+  /** The order an earlier drag saved. */
+  order?: string[];
+  /** The providers an earlier click hid. */
+  hidden?: string[];
 }) {
   const [expanded, setExpanded] = createSignal(input.expanded ?? false);
+  const [order, setOrder] = createSignal<string[] | undefined>(input.order);
+  const [hidden, setHidden] = createSignal<string[] | undefined>(input.hidden);
   let toggles = 0;
+  // Every order a drag reported, and every show/hide button clicked, in sequence.
+  const reorders: string[][] = [];
+  const marks: string[] = [];
   const watchers: Array<() => void> = [];
   const store = createBalanceStore({
     read: input.read ?? nothing,
@@ -129,6 +157,16 @@ async function mount(input: {
             toggle={() => {
               toggles += 1;
               setExpanded(!expanded());
+            }}
+            order={order}
+            reorder={(next) => {
+              reorders.push([...next]);
+              setOrder([...next]);
+            }}
+            hidden={hidden}
+            toggleHidden={(id) => {
+              marks.push(id);
+              setHidden((ids) => (ids?.includes(id) ? ids.filter((row) => row !== id) : [...(ids ?? []), id]));
             }}
             watch={(handler) => {
               watchers.push(handler);
@@ -154,16 +192,33 @@ async function mount(input: {
     await setup.mockMouse.click(column(header, part), lines().indexOf(header), button);
     await setup.renderOnce();
   };
+  // The screen row of a provider's name line: where a drag of its block presses.
+  const rowOf = (label: string): number => lines().findIndex((line) => line.includes(label));
   return {
     setup,
     store,
     watchers,
+    reorders,
+    marks,
     toggles: () => toggles,
     frame: () => setup.captureCharFrame(),
+    /** The provider ids in the order the frame lists them. */
+    listed: () => listedIn(setup.captureCharFrame()),
     lines,
     headerRow,
     column,
     click,
+    rowOf,
+    /** Click the `-` / `+` at the right edge of a provider's name. */
+    clickMark: async (label: string, button: Button = MouseButtons.LEFT) => {
+      await setup.mockMouse.click(MARK_COLUMN, rowOf(label), button);
+      await setup.renderOnce();
+    },
+    /** Press on the `from` block's name and drag to the `to` block's name, as a user reorders. */
+    drag: async (from: string, to: string, button: Button = MouseButtons.LEFT) => {
+      await setup.mockMouse.drag(10, rowOf(from), 10, rowOf(to), button);
+      await setup.renderOnce();
+    },
     switchTheme: async (next: ResolvedTheme) => {
       setTheme(next);
       await setup.renderOnce();
@@ -224,15 +279,15 @@ describe("QuotaSidebar header", () => {
 });
 
 describe("QuotaSidebar interaction", () => {
-  test("clicking the header expands to every provider and collapses back", async () => {
-    const { frame, click, toggles } = await mount({ rows: allCards(), current: glm });
+  test("clicking the header expands to every provider, the hidden ones too, and collapses back", async () => {
+    const { frame, click, toggles } = await mount({ rows: allCards(), current: glm, hidden: ["deepseek"] });
     expect(frame()).not.toContain("DeepSeek");
 
     await click("OMO-balance");
     expect(toggles()).toBe(1);
     const expanded = frame();
     expect(expanded).toContain("▾ OMO-balance");
-    expect(expanded).toContain("DeepSeek");
+    expect(expanded).toContain(nameRow(SHOW_MARK, "• DeepSeek"));
     expect(expanded.indexOf("Zhipu AI Coding Plan")).toBeLessThan(expanded.indexOf("Kimi For Coding"));
 
     await click("OMO-balance");
@@ -257,19 +312,23 @@ describe("QuotaSidebar interaction", () => {
 });
 
 describe("QuotaSidebar rows", () => {
-  test("collapsed lists only the current provider, as four adjacent rows", async () => {
-    const { lines, frame } = await mount({ rows: allCards(), current: glm });
+  test("collapsed lists the providers that are not hidden: a block's rows adjacent, in their usual place", async () => {
+    const { lines, frame, column } = await mount({ rows: allCards(), current: glm, hidden: ["mimo", "deepseek"] });
     const top = lines().findIndex((line) => line.includes(TITLE));
-    expect(lines().slice(top, top + 4)).toEqual([
+    expect(lines().slice(top, top + 6)).toEqual([
       headerRowText("▸"),
       // The provider in use is marked by its place, not by a different glyph.
-      "  • Zhipu AI Coding Plan · pro",
+      nameRow(HIDE_MARK, "• Zhipu AI Coding Plan · pro"),
       // 62.5% of 24 cells → 15 heavy; the percent is rounded down.
       quotaRow("5h", 62.5, "62%"),
       quotaRow("7d", 83.1, "83%"),
+      nameRow(HIDE_MARK, "• Kimi For Coding (kimi.com)"),
+      quotaRow("5h", 100),
     ]);
-    expect(quotaRow("5h", 62.5, "62%")).toBe(`    5h   ${"▆".repeat(24)}   62%`);
-    for (const other of ["Kimi For Coding", "Xiaomi Token Plan", "DeepSeek"]) {
+    // The mark follows the status glyph; the quota rows stay where they have always been.
+    expect(column(lines()[top + 1], HIDE_MARK)).toBe(column(lines()[top], "▸") + 2);
+    expect(column(lines()[top + 2], "5h")).toBe(4);
+    for (const other of ["Xiaomi Token Plan", "DeepSeek"]) {
       expect(frame()).not.toContain(other);
     }
   });
@@ -291,18 +350,18 @@ describe("QuotaSidebar rows", () => {
       expanded: true,
     });
     const text = frame();
-    expect(text).toContain("• Kimi For Coding (kimi.com)");
+    expect(text).toContain(nameRow(HIDE_MARK, "• Kimi For Coding (kimi.com)"));
     expect(text).toContain(quotaRow("5h", 100));
     // A failed request and a request without usable data both read "额度 ▆▆▆▆ 0%?".
-    expect(text).toContain("! Xiaomi Token Plan (China)");
-    expect(text).toContain("· OpenCode API");
+    expect(text).toContain(nameRow(HIDE_MARK, "! Xiaomi Token Plan (China)"));
+    expect(text).toContain(nameRow(HIDE_MARK, "· OpenCode API"));
     expect(lines().filter((line) => line === unknownRow)).toHaveLength(2);
     expect(unknownRow).toBe(`    额度 ${"▆".repeat(24)}   0%?`);
     // The reason is kept in the data but never shown.
     for (const secret of ["HTTP 401", "Cookie", "查询失败", "暂无额度数据"]) {
       expect(text).not.toContain(secret);
     }
-    expect(text).toContain("• DeepSeek");
+    expect(text).toContain(nameRow(HIDE_MARK, "• DeepSeek"));
     expect(text).toContain("余额 ¥110.00");
   });
 
@@ -313,7 +372,7 @@ describe("QuotaSidebar rows", () => {
     });
     const top = lines().findIndex((line) => line.includes("Kimi For Coding"));
     expect(lines().slice(top, top + 4)).toEqual([
-      "  • Kimi For Coding (kimi.com)",
+      nameRow(HIDE_MARK, "• Kimi For Coding (kimi.com)"),
       quotaRow("5h", 100),
       quotaRow("7d", 96),
       quotaRow("30d", 98),
@@ -347,7 +406,7 @@ describe("QuotaSidebar rows", () => {
       rows: [row({ id: "long", label: "A Very Long Provider Name That Cannot Fit The Sidebar Column At All", windows: [window("5h", 50)] })],
     });
     // The renderer cuts an over-long name in the middle, keeping head and tail.
-    expect(frame()).toContain("  • A Very Long Prov...ar Column At All");
+    expect(frame()).toContain(nameRow(HIDE_MARK, "• A Very Long Pro...r Column At All"));
     for (const line of lines().filter((line) => line.trim() !== "")) {
       expect(displayWidth(line)).toBeLessThanOrEqual(ROW_END);
     }
@@ -368,9 +427,11 @@ describe("QuotaSidebar rows", () => {
     expect(unreadable.frame()).not.toContain("offline");
     expect(unreadable.frame()).not.toContain("读取失败");
 
+    // The provider in use has no quota row: say so — and, every other provider hidden, say only that.
     const unsupported = await mount({
       rows: allCards(),
       current: { providerID: "openai", providerName: "OpenAI", modelID: "gpt", modelName: "GPT" },
+      hidden: ["glm", "kimi", "mimo", "deepseek"],
     });
     expect(unsupported.frame()).toContain("当前供应商无额度信息");
     expect(unsupported.frame()).not.toContain("Zhipu AI Coding Plan");
@@ -391,6 +452,124 @@ describe("QuotaSidebar rows", () => {
     // …but a provider that is connected still keeps "nothing connected" from being claimed.
     const alone = await mount({ rows: [], read });
     expect(alone.frame()).not.toContain("未检测到已连接的供应商");
+  });
+});
+
+describe("QuotaSidebar show/hide", () => {
+  test("nothing is hidden until a `-` is clicked: collapsed lists every provider, one `-` each", async () => {
+    const { listed, lines } = await mount({ rows: allCards(), current: glm });
+    expect(listed()).toEqual(["glm", "kimi", "mimo", "deepseek"]);
+    expect(lines().filter((line) => line.startsWith("  ") && line[4] === HIDE_MARK)).toHaveLength(4);
+  });
+
+  test("clicking `-` hides the provider while collapsed, and `+` shows it again; expanded keeps it listed", async () => {
+    const { frame, click, clickMark, marks, listed } = await mount({ rows: allCards(), current: glm });
+    await clickMark("DeepSeek");
+    expect(marks).toEqual(["deepseek"]);
+    expect(listed()).toEqual(["glm", "kimi", "mimo"]);
+
+    // Expanded, the hidden provider is still listed, now with a `+`.
+    await click("OMO-balance");
+    expect(frame()).toContain(nameRow(SHOW_MARK, "• DeepSeek"));
+    expect(frame()).toContain(nameRow(HIDE_MARK, "• Kimi For Coding (kimi.com)"));
+
+    await clickMark("DeepSeek");
+    expect(marks).toEqual(["deepseek", "deepseek"]);
+    expect(frame()).toContain(nameRow(HIDE_MARK, "• DeepSeek"));
+  });
+
+  test("what was hidden earlier stays hidden across remounts", async () => {
+    const hidden = ["kimi", "mimo", "deepseek"];
+    const collapsed = await mount({ rows: allCards(), current: glm, hidden });
+    expect(collapsed.listed()).toEqual(["glm"]);
+    const expanded = await mount({ rows: allCards(), current: glm, hidden, expanded: true });
+    expect(expanded.frame()).toContain(nameRow(SHOW_MARK, "! Xiaomi Token Plan (China)"));
+  });
+
+  test("the button is no drag handle, and only the primary button clicks it", async () => {
+    const { setup, reorders, marks, clickMark, rowOf, listed } = await mount({ rows: allCards(), current: glm, expanded: true });
+    // Pressed and dragged off, it neither drags the block nor counts as a click.
+    await setup.mockMouse.drag(MARK_COLUMN, rowOf("Zhipu AI Coding Plan"), MARK_COLUMN, rowOf("DeepSeek"));
+    await setup.renderOnce();
+    expect(reorders).toEqual([]);
+    expect(marks).toEqual([]);
+    await clickMark("DeepSeek", MouseButtons.RIGHT);
+    expect(marks).toEqual([]);
+    expect(listed()).toEqual(["glm", "kimi", "mimo", "deepseek"]);
+  });
+});
+
+describe("QuotaSidebar drag", () => {
+  const DEFAULT = ["glm", "kimi", "mimo", "deepseek"];
+
+  test("dragging a block onto another one moves it there, and saves the order", async () => {
+    const { drag, listed, reorders } = await mount({ rows: allCards(), current: glm, expanded: true });
+    expect(listed()).toEqual(DEFAULT);
+    await drag("Zhipu AI Coding Plan", "Xiaomi Token Plan");
+    expect(listed()).toEqual(["kimi", "mimo", "glm", "deepseek"]);
+    expect(reorders.at(-1)).toEqual(["kimi", "mimo", "glm", "deepseek"]);
+    // The next drag starts from the layout on screen: dragging it back restores the default.
+    // Each boundary the cursor crosses is one saved order: two per drag here.
+    await drag("Zhipu AI Coding Plan", "Kimi For Coding");
+    expect(listed()).toEqual(DEFAULT);
+    expect(reorders).toEqual([
+      ["kimi", "glm", "mimo", "deepseek"],
+      ["kimi", "mimo", "glm", "deepseek"],
+      ["kimi", "glm", "mimo", "deepseek"],
+      DEFAULT,
+    ]);
+  });
+
+  test("a drop past the last block moves the block to the end; a release ends the drag", async () => {
+    const { setup, drag, rowOf, listed, reorders } = await mount({ rows: allCards(), current: glm, expanded: true });
+    await setup.mockMouse.drag(10, rowOf("Zhipu AI Coding Plan"), 10, rowOf("DeepSeek") + 1);
+    await setup.renderOnce();
+    expect(listed()).toEqual(["kimi", "mimo", "deepseek", "glm"]);
+    expect(reorders).toHaveLength(3);
+    // Movement after the release is no drag.
+    await setup.mockMouse.moveTo(10, rowOf("Kimi For Coding"));
+    await setup.renderOnce();
+    expect(listed()).toEqual(["kimi", "mimo", "deepseek", "glm"]);
+    expect(reorders).toHaveLength(3);
+    // A new drag starts fresh from the layout on screen: the last block pulled onto the one above moves up.
+    await drag("Zhipu AI Coding Plan", "DeepSeek");
+    expect(listed()).toEqual(["kimi", "mimo", "glm", "deepseek"]);
+    expect(reorders).toHaveLength(4);
+  });
+
+  test("a click on a block, or a drag with another button, leaves the order alone", async () => {
+    const { setup, drag, rowOf, listed, reorders } = await mount({ rows: allCards(), current: glm, expanded: true });
+    await setup.mockMouse.click(10, rowOf("Zhipu AI Coding Plan"));
+    await drag("Zhipu AI Coding Plan", "DeepSeek", MouseButtons.RIGHT);
+    expect(reorders).toEqual([]);
+    expect(listed()).toEqual(DEFAULT);
+  });
+
+  test("a saved order is the order whatever the current provider and whether collapsed", async () => {
+    const saved = ["deepseek", "kimi", "mimo", "glm"];
+    const expanded = await mount({ rows: allCards(), current: glm, expanded: true, order: saved });
+    expect(expanded.listed()).toEqual(saved);
+    // Collapsed keeps that order, minus what is hidden.
+    const collapsed = await mount({ rows: allCards(), current: glm, order: saved, hidden: ["deepseek"] });
+    expect(collapsed.listed()).toEqual(["kimi", "mimo", "glm"]);
+    // A provider the order does not know comes last.
+    const unlisted = await mount({ rows: [...allCards(), row({ id: "bare", label: "Bare" })], expanded: true, order: saved });
+    expect(unlisted.frame().indexOf("DeepSeek")).toBeLessThan(unlisted.frame().indexOf("Bare"));
+  });
+
+  test("a drag while collapsed moves the listed providers only: hidden ones keep their places", async () => {
+    const { drag, reorders, listed, click } = await mount({
+      rows: allCards(),
+      current: glm,
+      hidden: ["mimo"],
+      order: ["glm", "kimi", "mimo", "deepseek"],
+    });
+    expect(listed()).toEqual(["glm", "kimi", "deepseek"]);
+    await drag("Zhipu AI Coding Plan", "DeepSeek");
+    expect(listed()).toEqual(["kimi", "deepseek", "glm"]);
+    expect(reorders.at(-1)).toEqual(["kimi", "deepseek", "mimo", "glm"]);
+    await click("OMO-balance");
+    expect(listed()).toEqual(["kimi", "deepseek", "mimo", "glm"]);
   });
 });
 

@@ -9,6 +9,13 @@ export const BALANCE_LABEL = "余额";
 /** What a provider shows when its quota could not be read — a failed request, or no usable data. */
 export const UNKNOWN_LABEL = "额度";
 export const UNKNOWN_PERCENT = "0%?";
+/**
+ * The show/hide mark between a provider's status glyph and its name, telling what a click
+ * does, as the header's arrow does: `-` on a provider the collapsed block lists (click to hide
+ * it), `+` on a hidden one (click to show it).
+ */
+export const HIDE_MARK = "-";
+export const SHOW_MARK = "+";
 
 /**
  * A bar is one block glyph used twice: the remaining quota in the darker gray, the spent
@@ -57,14 +64,21 @@ export function displayWidth(text: string): number {
   return width;
 }
 
-/** The same rows with the one speaking for `providerID` moved to the front (order otherwise kept). */
-export function orderRows<Row extends { providerIDs: readonly string[] }>(
+/**
+ * The same rows in display order. By default the one speaking for `providerID` comes first and
+ * the rest keep their order. A saved `order` (row ids, as left by dragging the blocks) replaces
+ * that default, the current provider's row included; rows it does not list come last.
+ * shortcut: rows are ranked by `id`, so two rows of one adapter (say `opencode` and `opencode-go`
+ * on different keys) keep their relative order; give rows a unique key when that must change.
+ */
+export function orderRows<Row extends { id: string; providerIDs: readonly string[] }>(
   rows: readonly Row[],
   providerID: string | undefined,
+  order: readonly string[] = [],
 ): Row[] {
   const index = providerID === undefined ? -1 : rows.findIndex((row) => row.providerIDs.includes(providerID));
-  if (index <= 0) {
-    return [...rows];
-  }
-  return [rows[index], ...rows.filter((_, position) => position !== index)];
+  const current = index <= 0 ? [...rows] : [rows[index], ...rows.filter((_, position) => position !== index)];
+  const rank = (id: string): number => (order.includes(id) ? order.indexOf(id) : order.length);
+  // The sort is stable: rows of one rank keep their default order.
+  return current.sort((a, b) => rank(a.id) - rank(b.id));
 }
