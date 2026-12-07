@@ -38,6 +38,7 @@ const muted = color(170, 170, 170);
 const surface = color(20, 20, 20);
 const fakeTheme = themeOf(base, muted, surface);
 const otherTheme = themeOf(color(255, 128, 0), color(200, 130, 60), color(40, 40, 40));
+const TITLE = "OMO-balance";
 /** The spent part of a bar: the theme's gray halfway to the sidebar background. */
 const track = lighten(muted, surface);
 
@@ -97,7 +98,7 @@ const quotaRow = (label: string, remaining: number, percent = `${Math.floor(rema
   return `  ${"  "}${padded}${"▆".repeat(BAR_WIDTH)}${percent.padStart(6)}`;
 };
 const unknownRow = quotaRow("额度", 0, "0%?");
-const headerRowText = (arrow: string): string => `  ${arrow} 额度与余额${" ".repeat(BLOCK_WIDTH - 2 - 10 - 1)}↻`;
+const headerRowText = (arrow: string): string => `  ${arrow} ${TITLE}${" ".repeat(BLOCK_WIDTH - 2 - TITLE.length - 1)}↻`;
 
 async function mount(input: {
   rows: ProviderQuota[];
@@ -144,7 +145,7 @@ async function mount(input: {
   await setup.waitFor(() => store.updatedAt() !== null || store.readError() !== null);
   await setup.renderOnce();
   const lines = () => setup.captureCharFrame().split("\n").map((line) => line.trimEnd());
-  const headerRow = () => lines().find((line) => line.includes("额度与余额")) ?? "";
+  const headerRow = () => lines().find((line) => line.includes(TITLE)) ?? "";
   // A captured frame holds one JS character per cell, but a CJK glyph still covers two
   // columns: every position below is a display column, never a JS index.
   const column = (line: string, part: string): number => displayWidth(line.slice(0, line.indexOf(part)));
@@ -171,10 +172,11 @@ async function mount(input: {
 }
 
 describe("QuotaSidebar header", () => {
-  test("collapsed: an arrow, the title and the refresh button on the block's last column, no frame", async () => {
+  test("collapsed: the toggle arrow, the title and the refresh button on the block's last column, no frame", async () => {
     const { lines, headerRow, column } = await mount({ rows: [] });
     const header = headerRow();
     expect(header).toBe(headerRowText("▸"));
+    expect(header).toBe("  ▸ OMO-balance                       ↻");
     expect(column(header, "▸")).toBe(2);
     expect(column(header, "↻")).toBe(ROW_END - 1);
     // Plain rows only: nothing is drawn around the block.
@@ -226,14 +228,14 @@ describe("QuotaSidebar interaction", () => {
     const { frame, click, toggles } = await mount({ rows: allCards(), current: glm });
     expect(frame()).not.toContain("DeepSeek");
 
-    await click("额度与余额");
+    await click("OMO-balance");
     expect(toggles()).toBe(1);
     const expanded = frame();
-    expect(expanded).toContain("▾ 额度与余额");
+    expect(expanded).toContain("▾ OMO-balance");
     expect(expanded).toContain("DeepSeek");
     expect(expanded.indexOf("Zhipu AI Coding Plan")).toBeLessThan(expanded.indexOf("Kimi For Coding"));
 
-    await click("额度与余额");
+    await click("OMO-balance");
     expect(toggles()).toBe(2);
     expect(frame()).not.toContain("DeepSeek");
   });
@@ -248,7 +250,7 @@ describe("QuotaSidebar interaction", () => {
 
   test("ignores clicks other than the primary button", async () => {
     const { click, toggles } = await mount({ rows: [] });
-    await click("额度与余额", MouseButtons.RIGHT);
+    await click("OMO-balance", MouseButtons.RIGHT);
     await click("↻", MouseButtons.RIGHT);
     expect(toggles()).toBe(0);
   });
@@ -257,10 +259,11 @@ describe("QuotaSidebar interaction", () => {
 describe("QuotaSidebar rows", () => {
   test("collapsed lists only the current provider, as four adjacent rows", async () => {
     const { lines, frame } = await mount({ rows: allCards(), current: glm });
-    const top = lines().findIndex((line) => line.includes("额度与余额"));
+    const top = lines().findIndex((line) => line.includes(TITLE));
     expect(lines().slice(top, top + 4)).toEqual([
       headerRowText("▸"),
-      "  ▸ Zhipu AI Coding Plan · pro",
+      // The provider in use is marked by its place, not by a different glyph.
+      "  • Zhipu AI Coding Plan · pro",
       // 62.5% of 24 cells → 15 heavy; the percent is rounded down.
       quotaRow("5h", 62.5, "62%"),
       quotaRow("7d", 83.1, "83%"),
@@ -310,7 +313,7 @@ describe("QuotaSidebar rows", () => {
     });
     const top = lines().findIndex((line) => line.includes("Kimi For Coding"));
     expect(lines().slice(top, top + 4)).toEqual([
-      "  ▸ Kimi For Coding (kimi.com)",
+      "  • Kimi For Coding (kimi.com)",
       quotaRow("5h", 100),
       quotaRow("7d", 96),
       quotaRow("30d", 98),
@@ -426,7 +429,7 @@ describe("QuotaSidebar lifecycle and color", () => {
 
     // …and a theme switch recolors text and bars alike.
     await switchTheme(otherTheme);
-    expect(spans().some((span) => span.text.includes("额") && span.fg.equals(otherTheme.text.base))).toBe(true);
+    expect(spans().some((span) => span.text.includes("OMO") && span.fg.equals(otherTheme.text.base))).toBe(true);
     expect(spans().some((span) => /^▆+$/.test(span.text) && span.fg.equals(otherTheme.text.muted))).toBe(true);
   });
 });

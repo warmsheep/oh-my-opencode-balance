@@ -5,9 +5,10 @@
  * no frame of its own — and is therefore on screen for as long as the sidebar is.
  *
  * Only neutral grays are used: the default text color, the theme's muted gray, and a lighter
- * gray derived from it for the spent part of a bar. State is told apart by glyphs (▸ current, • normal,
- * · no data, ! failed) and by `0%?`, never by color. Providers that cannot be queried are
- * simply not listed; failure reasons are never shown.
+ * gray derived from it for the spent part of a bar. Provider rows are told apart by glyphs
+ * (• normal, · no data, ! failed) and by `0%?`, never by color; the provider in use is simply
+ * the first one. Providers that cannot be queried are not listed, and failure reasons are
+ * never shown.
  */
 import type { ResolvedTheme } from "@opencode/theme/tui";
 import { MouseButton, RGBA, type MouseEvent } from "@opentui/core";
@@ -137,7 +138,7 @@ export function QuotaSidebar(props: {
             {props.expanded() ? "▾ " : "▸ "}
           </text>
           <text fg={palette().text} wrapMode="none">
-            额度与余额
+            OMO-balance
           </text>
         </box>
         <box flexDirection="row" gap={1} alignItems="center">
@@ -159,7 +160,7 @@ export function QuotaSidebar(props: {
         <text fg={palette().muted}>未检测到已连接的供应商</text>
       </Show>
       <For each={visibleRows()}>
-        {(quota) => <ProviderBlock quota={quota} current={speaksFor(quota, currentProviderID())} palette={palette()} />}
+        {(quota) => <ProviderBlock quota={quota} palette={palette()} />}
       </For>
       <Show when={currentUnsupported()}>
         <text fg={palette().muted}>当前供应商无额度信息</text>
@@ -187,12 +188,12 @@ function QuotaRow(props: { label: string; cells: { filled: number; empty: number
   );
 }
 
-function ProviderBlock(props: { quota: ProviderQuota; current: boolean; palette: Palette }) {
+function ProviderBlock(props: { quota: ProviderQuota; palette: Palette }) {
   const quota = () => props.quota;
   const windows = () => quota().windows.filter((window) => remainingPercent(window) !== null);
   // Failed, or the API reported nothing usable: both read as "0%?" — the reason is not shown.
   const unknown = () => quota().error !== null || (windows().length === 0 && quota().balance === null);
-  const glyph = () => (quota().error !== null ? "!" : unknown() ? "·" : props.current ? "▸" : "•");
+  const glyph = () => (quota().error !== null ? "!" : unknown() ? "·" : "•");
   return (
     <box flexDirection="column">
       <box flexDirection="row" gap={1}>
