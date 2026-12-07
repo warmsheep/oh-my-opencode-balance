@@ -1,14 +1,22 @@
 /**
- * Pure display helpers for the sidebar block: bar math and number formatting.
+ * Pure display helpers for the sidebar block: bar math, number formatting and display widths.
  */
 import type { Balance, WindowKind } from "./types";
 
 /** Row labels — the three windows always shown in this order, plus the balance row. */
 export const WINDOW_LABELS: Record<WindowKind, string> = { "5h": "5h", weekly: "7d", monthly: "30d" };
 export const BALANCE_LABEL = "余额";
+/** What a provider shows when its quota could not be read — a failed request, or no usable data. */
+export const UNKNOWN_LABEL = "额度";
+export const UNKNOWN_PERCENT = "0%?";
 
-export const BAR_FILLED = "█";
-export const BAR_EMPTY = "░";
+/**
+ * A bar is nearly as tall as the text but not quite: the remaining quota is a solid block
+ * covering the lower seven eighths of the cell, the spent part a thin baseline. The eighth
+ * left free above every bar keeps stacked rows from merging into one slab.
+ */
+export const BAR_FILLED = "▇";
+export const BAR_EMPTY = "▁";
 
 /**
  * How many cells of a `width`-cell bar are filled for a remaining percentage (clamped to 0–100).
@@ -24,8 +32,8 @@ export function barCells(remaining: number, width: number): { filled: number; em
  * Whole-percent text, rounded down: 19.9% must not read as "20%" while it is nearly spent,
  * and 99.7% must never claim a full window.
  */
-export function formatPercent(remaining: number, stale = false): string {
-  return `${stale ? "~" : ""}${Math.floor(Math.max(0, remaining))}%`;
+export function formatPercent(remaining: number): string {
+  return `${Math.floor(Math.max(0, remaining))}%`;
 }
 
 const CURRENCY_SYMBOLS: Record<string, string> = { CNY: "¥", USD: "$" };
@@ -46,25 +54,6 @@ export function displayWidth(text: string): number {
     width += WIDE_CHAR.test(character) ? 2 : 1;
   }
   return width;
-}
-
-/**
- * `text` cut to `maxColumns` with a trailing ellipsis, keeping the start — for a failure
- * message the start (the HTTP status) is what matters. The renderer's own truncation cuts
- * the middle out instead.
- */
-export function clip(text: string, maxColumns: number): string {
-  if (displayWidth(text) <= maxColumns) {
-    return text;
-  }
-  let kept = "";
-  for (const character of text) {
-    if (displayWidth(kept + character) > maxColumns - 1) {
-      break;
-    }
-    kept += character;
-  }
-  return `${kept}…`;
 }
 
 /** The same rows with the one speaking for `providerID` moved to the front (order otherwise kept). */

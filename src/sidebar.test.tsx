@@ -6,7 +6,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createSignal } from "solid-js";
 
 import type { CurrentModel } from "./current";
-import { displayWidth } from "./quota/display";
+import { barCells, displayWidth } from "./quota/display";
 import type { ResolveInput } from "./quota/resolve";
 import type { ProviderQuota, QuotaWindow } from "./quota/types";
 import { QuotaSidebar, paletteOf } from "./sidebar";
@@ -14,6 +14,10 @@ import { createBalanceStore } from "./store";
 
 type Setup = Awaited<ReturnType<typeof testRender>>;
 type Button = typeof MouseButtons.LEFT | typeof MouseButtons.RIGHT;
+
+/** The block owns 37 columns of the 42-column sidebar; with the sidebar's padding a row ends at column 39. */
+const BLOCK_WIDTH = 37;
+const ROW_END = 39;
 
 const setups: Setup[] = [];
 afterEach(async () => {
@@ -25,14 +29,15 @@ afterEach(async () => {
 const color = (r: number, g: number, b: number) => RGBA.fromInts(r, g, b, 255);
 
 /** Only the tokens `paletteOf` reads; colors are deliberately distinct to tell spans apart. */
-function themeOf(text: RGBA, muted: RGBA): ResolvedTheme {
-  return { text: { base: text, muted }, border: { base: color(68, 68, 68) } } as unknown as ResolvedTheme;
+function themeOf(text: RGBA, muted: RGBA, faint: RGBA): ResolvedTheme {
+  return { text: { base: text, muted, faint } } as unknown as ResolvedTheme;
 }
 
 const base = color(255, 255, 255);
 const muted = color(170, 170, 170);
-const fakeTheme = themeOf(base, muted);
-const otherTheme = themeOf(color(255, 128, 0), color(128, 128, 128));
+const faint = color(119, 119, 119);
+const fakeTheme = themeOf(base, muted, faint);
+const otherTheme = themeOf(color(255, 128, 0), color(200, 130, 60), color(120, 90, 60));
 
 const window = (kind: QuotaWindow["kind"], remainingPercent: number): QuotaWindow => ({
   kind,
@@ -51,7 +56,6 @@ const row = (fields: Partial<ProviderQuota> & Pick<ProviderQuota, "id">): Provid
   windows: [],
   balance: null,
   error: null,
-  stale: false,
   ...fields,
 });
 
@@ -79,6 +83,17 @@ const allCards = (): ProviderQuota[] => [kimiCard(), glmCard(), mimoCard(), deep
 const nothing = async (): Promise<ResolveInput> => ({ providers: [], integrations: [], credentials: [], mimoCookie: null });
 const NOW = 1_700_000_000_000;
 
+const BAR_WIDTH = 24;
+/** A quota row exactly as captured, trailing padding removed: indent, label, line bar, percent. */
+const quotaRow = (label: string, remaining: number, percent = `${Math.floor(remaining)}%`): string => {
+  const { filled, empty } = barCells(remaining, BAR_WIDTH);
+  // Labels are padded to five display columns ("额度" is one glyph pair of four).
+  const padded = label + " ".repeat(5 - displayWidth(label));
+  return `  ${"  "}${padded}${"▇".repeat(filled)}${"▁".repeat(empty)}${percent.padStart(6)}`;
+};
+const unknownRow = quotaRow("额度", 0, "0%?");
+const headerRowText = (arrow: string): string => `  ${arrow} 额度与余额${" ".repeat(BLOCK_WIDTH - 2 - 10 - 1)}↻`;
+
 async function mount(input: {
   rows: ProviderQuota[];
   read?: () => Promise<ResolveInput>;
@@ -90,16 +105,16 @@ async function mount(input: {
   const watchers: Array<() => void> = [];
   const store = createBalanceStore({
     read: input.read ?? nothing,
-    fetchQuota: async () => ({ rows: input.rows, lastGood: new Map() }),
+    fetchQuota: async () => input.rows,
     now: () => NOW,
   });
   const [theme, setTheme] = createSignal(fakeTheme);
   const setup = await testRender(
     () => (
       // The host's session sidebar: 42 columns, 2 columns of horizontal padding, then the
-      // slot's own row box (gap 1, paddingRight 1).
+      // slot's own column (gap 1, paddingRight 1).
       <box width={42} paddingLeft={2} paddingRight={2} paddingTop={1}>
-        <box flexShrink={0} gap={1} paddingRight={1}>
+        <box flexDirection="column" flexShrink={0} gap={1} paddingRight={1}>
           <QuotaSidebar
             store={store}
             current={() => input.current}
@@ -117,18 +132,17 @@ async function mount(input: {
         </box>
       </box>
     ),
-    { width: 42, height: 26 },
+    { width: 42, height: 30 },
   );
   setups.push(setup);
   // A round that cannot even read the connected providers never sets updatedAt.
   await setup.waitFor(() => store.updatedAt() !== null || store.readError() !== null);
   await setup.renderOnce();
-  const lines = () => setup.captureCharFrame().split("\n");
+  const lines = () => setup.captureCharFrame().split("\n").map((line) => line.trimEnd());
   const headerRow = () => lines().find((line) => line.includes("额度与余额")) ?? "";
   // A captured frame holds one JS character per cell, but a CJK glyph still covers two
   // columns: every position below is a display column, never a JS index.
   const column = (line: string, part: string): number => displayWidth(line.slice(0, line.indexOf(part)));
-  const rightBorder = (line: string): number => displayWidth(line.slice(0, line.lastIndexOf("│")));
   const click = async (part: string, button: Button = MouseButtons.LEFT) => {
     const header = headerRow();
     await setup.mockMouse.click(column(header, part), lines().indexOf(header), button);
@@ -143,7 +157,6 @@ async function mount(input: {
     lines,
     headerRow,
     column,
-    rightBorder,
     click,
     switchTheme: async (next: ResolvedTheme) => {
       setTheme(next);
@@ -153,24 +166,19 @@ async function mount(input: {
 }
 
 describe("QuotaSidebar header", () => {
-  test("collapsed: an arrow, the title and the refresh button against the block's right edge", async () => {
-    const { lines, headerRow, column, rightBorder } = await mount({ rows: [] });
+  test("collapsed: an arrow, the title and the refresh button on the block's last column, no frame", async () => {
+    const { lines, headerRow, column } = await mount({ rows: [] });
     const header = headerRow();
-    expect(header).toContain("│ ▸ 额度与余额");
-    expect(column(header, "↻")).toBe(rightBorder(header) - 2);
-    // The block is 37 columns wide (columns 2–38) inside the 42-column sidebar, and every one
-    // of its rows ends on the same column.
-    expect(column(header, "│")).toBe(2);
-    expect(rightBorder(header)).toBe(38);
-    for (const line of lines().filter((line) => line.includes("│"))) {
-      expect(column(line, "│")).toBe(2);
-      expect(rightBorder(line)).toBe(38);
-    }
+    expect(header).toBe(headerRowText("▸"));
+    expect(column(header, "▸")).toBe(2);
+    expect(column(header, "↻")).toBe(ROW_END - 1);
+    // Plain rows only: nothing is drawn around the block.
+    expect(lines().join("\n")).not.toMatch(/[│┌┐└┘]/);
   });
 
   test("expanded: the arrow points down", async () => {
     const { headerRow } = await mount({ rows: [], expanded: true });
-    expect(headerRow()).toContain("│ ▾ 额度与余额");
+    expect(headerRow()).toBe(headerRowText("▾"));
   });
 
   test("re-reads every minute while mounted", async () => {
@@ -216,7 +224,7 @@ describe("QuotaSidebar interaction", () => {
     await click("额度与余额");
     expect(toggles()).toBe(1);
     const expanded = frame();
-    expect(expanded).toContain("│ ▾ 额度与余额");
+    expect(expanded).toContain("▾ 额度与余额");
     expect(expanded).toContain("DeepSeek");
     expect(expanded.indexOf("Zhipu AI Coding Plan")).toBeLessThan(expanded.indexOf("Kimi For Coding"));
 
@@ -227,7 +235,7 @@ describe("QuotaSidebar interaction", () => {
 
   test("clicking the refresh button re-reads without toggling", async () => {
     let reads = 0;
-    const { click, toggles } = await mount({ rows: [], read: async () => (reads += 1, await nothing()) });
+    const { click, toggles } = await mount({ rows: [], read: async () => (reads += 1, nothing()) });
     await click("↻");
     expect(reads).toBe(2);
     expect(toggles()).toBe(0);
@@ -242,100 +250,125 @@ describe("QuotaSidebar interaction", () => {
 });
 
 describe("QuotaSidebar rows", () => {
-  test("collapsed lists only the current provider, marked with ▸", async () => {
+  test("collapsed lists only the current provider, as four adjacent rows", async () => {
     const { lines, frame } = await mount({ rows: allCards(), current: glm });
-    // CJK glyphs cover two columns but are captured as one character: lines holding them
-    // are correspondingly shorter as strings.
-    expect(lines().slice(1, 8)).toEqual([
-      "  ┌───────────────────────────────────┐   ",
-      "  │                                   │   ",
-      "  │ ▸ 额度与余额                    ↻ │   ",
-      "  │ ▸ Zhipu AI Coding Plan · pro      │   ",
-      "  │   5h   █████████████░░░░░░░   62% │   ",
-      "  │   7d   █████████████████░░░   83% │   ",
-      "  │                                   │   ",
+    const top = lines().findIndex((line) => line.includes("额度与余额"));
+    expect(lines().slice(top, top + 4)).toEqual([
+      headerRowText("▸"),
+      "  ▸ Zhipu AI Coding Plan · pro",
+      // 62.5% of 24 cells → 15 heavy; the percent is rounded down.
+      quotaRow("5h", 62.5, "62%"),
+      quotaRow("7d", 83.1, "83%"),
     ]);
+    expect(quotaRow("5h", 62.5, "62%")).toBe("    5h   ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▁▁▁▁▁▁▁▁▁   62%");
     for (const other of ["Kimi For Coding", "Xiaomi Token Plan", "DeepSeek"]) {
       expect(frame()).not.toContain(other);
     }
   });
 
-  test("expanded lists every provider with its state glyph, balance, failure or emptiness", async () => {
-    const { frame } = await mount({ rows: [...allCards(), row({ id: "opencode", label: "OpenCode API" })], current: glm, expanded: true });
-    const text = frame();
-    expect(text).toContain("│ • Kimi For Coding (kimi.com)      │");
-    expect(text).toContain("│   5h   ████████████████████  100% │");
-    expect(text).toContain("│ ! Xiaomi Token Plan (China)       │");
-    expect(text).toContain("│   接口返回 HTTP 401（Cookie 可能… │");
-    expect(text).toContain("│ • DeepSeek                        │");
-    expect(text).toContain("│   余额 ¥110.00");
-    expect(text).toContain("│ · OpenCode API                    │");
-    expect(text).toContain("│        暂无额度数据");
-    // The unsupported footer is not shown when nothing is unsupported.
-    expect(text).not.toContain("暂不支持：");
-  });
-
-  test("keeps the percent column aligned and stale numbers marked", async () => {
-    const { frame } = await mount({
-      current: glm,
-      expanded: true,
-      rows: [
-        row({
-          id: "glm",
-          label: "GLM",
-          providerIDs: ["zhipuai-coding-plan"],
-          stale: true,
-          windows: [window("5h", 62.5), window("weekly", 0.4), window("monthly", 100)],
-        }),
-        deepseekCard(),
-      ],
-    });
-    expect(frame()).toContain("│   5h   █████████████░░░░░░░  ~62% │");
-    // 0.4% reads as "~0%" but keeps a visible sliver of bar.
-    expect(frame()).toContain("│   7d   █░░░░░░░░░░░░░░░░░░░   ~0% │");
-    // Labels are padded to five columns, so "30d" is followed by two where "5h" has three.
-    expect(frame()).toContain(`│   30d  ${"█".repeat(20)} ~100% │`);
-  });
-
-  test("keeps long names and messages on one row inside the block", async () => {
-    const { frame, lines, column, rightBorder } = await mount({
-      expanded: true,
-      rows: [
-        // The renderer cuts an over-long name in the middle, keeping head and tail.
-        row({ id: "long", label: "A Very Long Provider Name That Cannot Fit The Sidebar Column", windows: [window("5h", 50)] }),
-        // A failure message is cut at the end so nothing of its start is lost.
-        row({ id: "boom", label: "Boom", error: "接口错误：" + "x".repeat(60) }),
-      ],
-    });
-    expect(frame()).toContain("│ • A Very Long Pr...Sidebar Column │");
-    expect(frame()).toMatch(/│   接口错误：x+… /);
-    for (const line of lines().filter((line) => line.includes("│"))) {
-      expect(column(line, "│")).toBe(2);
-      expect(rightBorder(line)).toBe(38);
+  test("every full row spans exactly the block's 37 columns", async () => {
+    const { lines } = await mount({ rows: [...allCards(), row({ id: "bare", label: "Bare" })], current: glm, expanded: true });
+    const full = lines().filter((line) => /%/.test(line));
+    expect(full.length).toBeGreaterThanOrEqual(5);
+    for (const line of full) {
+      expect(line.startsWith("    ")).toBe(true);
+      expect(displayWidth(line)).toBe(ROW_END);
     }
   });
 
-  test("explains an empty, unreadable or unsupported state", async () => {
+  test("expanded lists every provider with its glyph, balance and 0%? for what could not be read", async () => {
+    const { frame, lines } = await mount({
+      rows: [...allCards(), row({ id: "opencode", label: "OpenCode API" })],
+      current: glm,
+      expanded: true,
+    });
+    const text = frame();
+    expect(text).toContain("• Kimi For Coding (kimi.com)");
+    expect(text).toContain(quotaRow("5h", 100));
+    // A failed request and a request without usable data both read "额度 ▁▁▁▁ 0%?".
+    expect(text).toContain("! Xiaomi Token Plan (China)");
+    expect(text).toContain("· OpenCode API");
+    expect(lines().filter((line) => line === unknownRow)).toHaveLength(2);
+    expect(unknownRow).toBe("    额度 ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   0%?");
+    // The reason is kept in the data but never shown.
+    for (const secret of ["HTTP 401", "Cookie", "查询失败", "暂无额度数据"]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).toContain("• DeepSeek");
+    expect(text).toContain("余额 ¥110.00");
+  });
+
+  test("stacks the bars of one provider on adjacent rows", async () => {
+    const { lines } = await mount({
+      current: { providerID: "kimi-code-plan-cn", providerName: "Kimi", modelID: "kimi", modelName: "Kimi" },
+      rows: [{ ...kimiCard(), windows: [window("5h", 100), window("weekly", 96), window("monthly", 98)] }],
+    });
+    const top = lines().findIndex((line) => line.includes("Kimi For Coding"));
+    expect(lines().slice(top, top + 4)).toEqual([
+      "  ▸ Kimi For Coding (kimi.com)",
+      quotaRow("5h", 100),
+      quotaRow("7d", 96),
+      quotaRow("30d", 98),
+    ]);
+  });
+
+  test("keeps the percent column aligned, including 0% and 0%?", async () => {
+    const { frame, lines } = await mount({
+      current: glm,
+      expanded: true,
+      rows: [
+        row({ id: "glm", label: "GLM", providerIDs: ["zhipuai-coding-plan"], windows: [window("5h", 62.5), window("weekly", 0.4), window("monthly", 100)] }),
+        mimoCard(),
+        deepseekCard(),
+      ],
+    });
+    // 0.4% reads as "0%" but keeps a visible sliver of bar — unlike a quota that could not be read.
+    expect(frame()).toContain(quotaRow("7d", 0.4, "0%"));
+    expect(frame()).toContain(quotaRow("30d", 100));
+    expect(frame()).toContain(unknownRow);
+    // Every bar row ends on the same column, whatever its percent (the "?" of "0%?" included).
+    const ends = lines().filter((line) => /[▇▁]/.test(line)).map((line) => displayWidth(line));
+    expect(ends).toHaveLength(4);
+    expect(new Set(ends)).toEqual(new Set([ROW_END]));
+    expect(frame()).toContain("余额 ¥110.00");
+  });
+
+  test("keeps a long name on one row inside the block", async () => {
+    const { frame, lines } = await mount({
+      expanded: true,
+      rows: [row({ id: "long", label: "A Very Long Provider Name That Cannot Fit The Sidebar Column At All", windows: [window("5h", 50)] })],
+    });
+    // The renderer cuts an over-long name in the middle, keeping head and tail.
+    expect(frame()).toContain("  • A Very Long Prov...ar Column At All");
+    for (const line of lines().filter((line) => line.trim() !== "")) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(ROW_END);
+    }
+  });
+
+  test("explains an empty or unsupported state without error text", async () => {
     const empty = await mount({ rows: [] });
     expect(empty.frame()).toContain("未检测到已连接的供应商");
 
+    // Not even the provider list could be read: one nameless "0%?" row, no reason.
     const unreadable = await mount({
       rows: [],
       read: async () => {
         throw new Error("offline");
       },
     });
-    expect(unreadable.frame()).toContain("读取失败：offline");
+    expect(unreadable.frame()).toContain(unknownRow);
+    expect(unreadable.frame()).not.toContain("offline");
+    expect(unreadable.frame()).not.toContain("读取失败");
 
     const unsupported = await mount({
       rows: allCards(),
       current: { providerID: "openai", providerName: "OpenAI", modelID: "gpt", modelName: "GPT" },
     });
-    expect(unsupported.frame()).toContain("当前供应商暂不支持额度查询");
+    expect(unsupported.frame()).toContain("当前供应商无额度信息");
     expect(unsupported.frame()).not.toContain("Zhipu AI Coding Plan");
   });
 
-  test("lists unsupported providers only while expanded", async () => {
+  test("never lists the providers it cannot query", async () => {
     const read = async (): Promise<ResolveInput> => ({
       providers: [{ id: "strata", name: "Strata (local)", activation: "enabled" }],
       integrations: [],
@@ -343,16 +376,20 @@ describe("QuotaSidebar rows", () => {
       mimoCookie: null,
     });
     const collapsed = await mount({ rows: [glmCard()], current: glm, read });
-    expect(collapsed.frame()).not.toContain("暂不支持：");
+    expect(collapsed.frame()).not.toContain("Strata");
     const expanded = await mount({ rows: [glmCard()], current: glm, read, expanded: true });
-    expect(expanded.frame()).toContain("暂不支持：Strata (local)");
+    expect(expanded.frame()).not.toContain("Strata");
+    expect(expanded.frame()).not.toContain("暂不支持");
+    // …but a provider that is connected still keeps "nothing connected" from being claimed.
+    const alone = await mount({ rows: [], read });
+    expect(alone.frame()).not.toContain("未检测到已连接的供应商");
   });
 });
 
 describe("QuotaSidebar lifecycle and color", () => {
   test("re-reads on server announcements and unsubscribes when unmounted", async () => {
     let reads = 0;
-    const { store, watchers, setup } = await mount({ rows: [], read: async () => (reads += 1, await nothing()) });
+    const { store, watchers, setup } = await mount({ rows: [], read: async () => (reads += 1, nothing()) });
     expect(watchers).toHaveLength(1);
     await store.refresh();
     expect(reads).toBe(2);
@@ -362,23 +399,28 @@ describe("QuotaSidebar lifecycle and color", () => {
     expect(watchers).toHaveLength(0);
   });
 
-  test("uses only the default text color and its muted gray, and follows theme switches", async () => {
-    const { setup, switchTheme } = await mount({ rows: allCards(), current: glm, expanded: true });
+  test("draws bars in the two grays and everything else in default text or gray", async () => {
+    const { setup, switchTheme } = await mount({ rows: [...allCards(), row({ id: "bare", label: "Bare", windows: [window("5h", 50)] })], current: glm, expanded: true });
     const spans = () => setup.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.text !== "");
-    const allowed = [base, muted, fakeTheme.border.base];
+    const allowed = [base, muted, faint];
     for (const span of spans()) {
       expect(allowed.some((color) => color.equals(span.fg)), `unexpected color on ${JSON.stringify(span.text)}`).toBe(true);
     }
-    // Bars prove the two grays are really used: the filled part is the default text color.
-    expect(spans().some((span) => span.text.includes("█") && span.fg.equals(base))).toBe(true);
+    const bars = spans().filter((span) => /^[▇▁]+$/.test(span.text));
+    // Never the default text color: the filled part is the muted gray, the track the faint one.
+    expect(bars.some((span) => span.fg.equals(base))).toBe(false);
+    expect(bars.filter((span) => span.text.includes("▇")).every((span) => span.fg.equals(muted))).toBe(true);
+    expect(bars.filter((span) => span.text.includes("▁")).every((span) => span.fg.equals(faint))).toBe(true);
 
+    // …and a theme switch recolors text and bars alike.
     await switchTheme(otherTheme);
     expect(spans().some((span) => span.text.includes("额") && span.fg.equals(otherTheme.text.base))).toBe(true);
+    expect(spans().some((span) => span.text.includes("▇") && span.fg.equals(otherTheme.text.muted))).toBe(true);
   });
 });
 
 describe("paletteOf", () => {
   test("reads only the neutral tokens", () => {
-    expect(paletteOf(fakeTheme)).toEqual({ text: base, muted, border: fakeTheme.border.base });
+    expect(paletteOf(fakeTheme)).toEqual({ text: base, muted, faint });
   });
 });

@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 
 import {
   BALANCE_LABEL,
+  UNKNOWN_LABEL,
+  UNKNOWN_PERCENT,
   WINDOW_LABELS,
   barCells,
-  clip,
   displayWidth,
   formatMoney,
   formatPercent,
@@ -26,42 +27,25 @@ describe("barCells", () => {
 });
 
 describe("labels", () => {
-  test("windows are labelled 5h / 7d / 30d", () => {
+  test("windows are labelled 5h / 7d / 30d, a balance 余额, an unreadable quota 额度 0%?", () => {
     expect(WINDOW_LABELS).toEqual({ "5h": "5h", weekly: "7d", monthly: "30d" });
     expect(BALANCE_LABEL).toBe("余额");
+    expect([UNKNOWN_LABEL, UNKNOWN_PERCENT]).toEqual(["额度", "0%?"]);
   });
 });
 
 describe("formatPercent", () => {
   test.each([
-    [67, false, "67%"],
-    [62.5, false, "62%"],
-    [19.9, false, "19%"],
-    [99.7, false, "99%"],
-    [100, false, "100%"],
-    [105.2, false, "105%"],
-    [-3, false, "0%"],
-    [42, true, "~42%"],
-  ] as const)("%s (stale %s) → %s", (remaining, stale, text) => {
-    expect(formatPercent(remaining, stale)).toBe(text);
-  });
-});
-
-describe("displayWidth", () => {
-  test("counts CJK and full-width characters as two columns", () => {
-    expect(displayWidth("abc")).toBe(3);
-    expect(displayWidth("当前 · Kimi")).toBe(11);
-    expect(displayWidth("５h")).toBe(3);
-  });
-});
-
-describe("clip", () => {
-  test("leaves short text alone and cuts long text at the end with an ellipsis", () => {
-    expect(clip("接口返回 HTTP 401", 20)).toBe("接口返回 HTTP 401");
-    // 26 columns, 25 for the kept text: "接口返回 HTTP 401（Cookie" is exactly 25.
-    expect(clip("接口返回 HTTP 401（Cookie 可能已过期）", 26)).toBe("接口返回 HTTP 401（Cookie…");
-    expect(clip("网络请求超时，请检查网络连接", 26)).toBe("网络请求超时，请检查网络…");
-    expect(clip("", 4)).toBe("");
+    [67, "67%"],
+    [62.5, "62%"],
+    [19.9, "19%"],
+    [99.7, "99%"],
+    [100, "100%"],
+    [105.2, "105%"],
+    [-3, "0%"],
+    [0.4, "0%"],
+  ] as const)("%s → %s", (remaining, text) => {
+    expect(formatPercent(remaining)).toBe(text);
   });
 });
 
@@ -70,6 +54,14 @@ describe("formatMoney", () => {
     expect(formatMoney({ total: 1234.5, currency: "CNY" })).toBe("¥1,234.50");
     expect(formatMoney({ total: 3, currency: "USD" })).toBe("$3.00");
     expect(formatMoney({ total: 1, currency: "EUR" })).toBe("EUR 1.00");
+  });
+});
+
+describe("displayWidth", () => {
+  test("counts CJK and full-width characters as two columns", () => {
+    expect(displayWidth("abc")).toBe(3);
+    expect(displayWidth("当前 · Kimi")).toBe(11);
+    expect(displayWidth("５h")).toBe(3);
   });
 });
 

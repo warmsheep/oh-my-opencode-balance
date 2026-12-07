@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ResolveInput, Source } from "./quota/resolve";
-import { fetchQuota, type LastGood } from "./quota/service";
 import type { ProviderQuota } from "./quota/types";
 import { createBalanceStore } from "./store";
 
@@ -19,8 +18,8 @@ const deepseek: ResolveInput = {
 /** A fetch that succeeds with an empty result for every source. */
 const echo =
   () =>
-  async (sources: readonly Source[]): Promise<{ rows: ProviderQuota[]; lastGood: Map<string, LastGood> }> => ({
-    rows: sources.map((source) => ({
+  async (sources: readonly Source[]): Promise<ProviderQuota[]> =>
+    sources.map((source) => ({
       id: source.id,
       label: source.label,
       providerIDs: [...source.providerIDs],
@@ -28,10 +27,7 @@ const echo =
       windows: [],
       balance: null,
       error: null,
-      stale: false,
-    })),
-    lastGood: new Map(),
-  });
+    }));
 
 describe("createBalanceStore", () => {
   test("starts empty; a round publishes rows, unsupported providers and the time", async () => {
@@ -86,18 +82,7 @@ describe("createBalanceStore", () => {
   test("a remount inside the min age does not re-read; the refresh button and an older round do", async () => {
     let now = 0;
     let reads = 0;
-    let failing = false;
-    const store = createBalanceStore({
-      read: async () => {
-        reads += 1;
-        if (failing) {
-          throw new Error("offline");
-        }
-        return nothing();
-      },
-      fetchQuota: echo(),
-      now: () => now,
-    });
+    const store = createBalanceStore({ read: async () => (reads += 1, nothing()), fetchQuota: echo(), now: () => now });
     await store.refresh(10_000);
     expect(reads).toBe(1);
 
@@ -141,7 +126,7 @@ describe("createBalanceStore", () => {
     expect(store.readError()).toBeNull();
   });
 
-  test("a failing read keeps the previous rows on screen, says why, and recovers", async () => {
+  test("a failing read keeps the previous rows on screen and recovers", async () => {
     let fail = false;
     const store = createBalanceStore({
       read: async () => {
@@ -166,33 +151,22 @@ describe("createBalanceStore", () => {
     expect(store.readError()).toBeNull();
   });
 
-  test("a provider that starts failing keeps its last successful numbers, marked stale", async () => {
-    let offline = false;
+  test("a failed provider shows up as a row with the reason and no data", async () => {
     const store = createBalanceStore({
       read: async () => deepseek,
-      now: () => NOW,
-      // The real fetchQuota, with only the network replaced.
-      fetchQuota: (sources, previous, options) =>
-        fetchQuota(sources, previous, {
-          ...options,
-          fetchFn: async () => {
-            if (offline) {
-              throw new TypeError("fetch failed");
-            }
-            return new Response(JSON.stringify({ balance_infos: [{ currency: "CNY", total_balance: "5" }] }), { status: 200 });
-          },
-        }),
+      fetchQuota: async (sources) =>
+        sources.map((source) => ({
+          id: source.id,
+          label: source.label,
+          providerIDs: [...source.providerIDs],
+          plan: null,
+          windows: [],
+          balance: null,
+          error: "接口返回 HTTP 401",
+        })),
     });
     await store.refresh();
-    expect(store.rows()[0]).toMatchObject({ id: "deepseek", balance: { total: 5, currency: "CNY" }, error: null, stale: false });
-
-    offline = true;
-    await store.refresh();
-    expect(store.rows()[0]).toMatchObject({
-      balance: { total: 5, currency: "CNY" },
-      error: "网络不可用，请检查网络连接",
-      stale: true,
-    });
+    expect(store.rows()[0]).toMatchObject({ id: "deepseek", error: "接口返回 HTTP 401", windows: [], balance: null });
     expect(store.readError()).toBeNull();
   });
 });

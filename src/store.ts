@@ -7,7 +7,7 @@ import { createSignal, type Accessor } from "solid-js";
 
 import { friendlyRequestError } from "./quota/net";
 import { resolveSources, type ResolveInput } from "./quota/resolve";
-import { fetchQuota, type LastGood } from "./quota/service";
+import { fetchQuota } from "./quota/service";
 import type { ProviderQuota } from "./quota/types";
 
 export interface StoreDependencies {
@@ -42,8 +42,6 @@ export function createBalanceStore(deps: StoreDependencies): BalanceStore {
   const [updatedAt, setUpdatedAt] = createSignal<number | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [readError, setReadError] = createSignal<string | null>(null);
-  // Last successful result per row, for stale-while-error display across rounds.
-  let lastGood: ReadonlyMap<string, LastGood> = new Map();
   let inFlight: Promise<void> | null = null;
 
   const refresh = (minAgeMs = 0): Promise<void> => {
@@ -58,9 +56,7 @@ export function createBalanceStore(deps: StoreDependencies): BalanceStore {
       setLoading(true);
       try {
         const resolved = resolveSources(await deps.read());
-        const result = await fetcher(resolved.sources, lastGood, { now: () => new Date(now()) });
-        lastGood = result.lastGood;
-        setRows(result.rows);
+        setRows(await fetcher(resolved.sources));
         setUnsupported(resolved.unsupported);
         setUpdatedAt(now());
         setReadError(null);

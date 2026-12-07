@@ -1,4 +1,4 @@
-import type { ProviderQuota, QuotaWindow, WindowKind } from "./types";
+import type { QuotaWindow, WindowKind } from "./types";
 
 /** Canonical window order: 5h → weekly → monthly. */
 export const WINDOW_ORDER: readonly WindowKind[] = ["5h", "weekly", "monthly"];
@@ -17,9 +17,4 @@ export function remainingPercent(window: QuotaWindow): number | null {
 /** The same windows in canonical 5h → 7d → 30d order. */
 export function orderWindows(windows: readonly QuotaWindow[]): QuotaWindow[] {
   return WINDOW_ORDER.flatMap((kind) => windows.filter((window) => window.kind === kind));
-}
-
-/** True when the row carries renderable data: a window with a derivable percentage, or a balance. */
-export function hasDisplayData(row: Pick<ProviderQuota, "windows" | "balance">): boolean {
-  return row.balance !== null || row.windows.some((window) => remainingPercent(window) !== null);
 }

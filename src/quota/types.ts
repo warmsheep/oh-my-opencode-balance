@@ -1,4 +1,4 @@
-/** One quota window as shown in the panel; `kind` also selects the row label (5h / 7d / 30d). */
+/** One quota window as shown in the sidebar; `kind` also selects the row label (5h / 7d / 30d). */
 export type WindowKind = "5h" | "weekly" | "monthly";
 
 export interface QuotaWindow {
@@ -26,7 +26,7 @@ export interface AdapterResult {
   balance: Balance | null;
 }
 
-/** One panel row: a connected provider (or several sharing a credential) with its latest fetch outcome. */
+/** One sidebar block: a connected provider with the outcome of its latest quota fetch. */
 export interface ProviderQuota {
   /** Stable row id: the adapter id. */
   id: string;
@@ -37,8 +37,9 @@ export interface ProviderQuota {
   plan: string | null;
   windows: QuotaWindow[];
   balance: Balance | null;
-  /** Friendly Chinese message of the latest failure; null when the latest fetch succeeded. */
+  /**
+   * Why the latest fetch failed; null when it succeeded. The sidebar never shows this text:
+   * a failed row reads "0%?".
+   */
   error: string | null;
-  /** True while windows/balance are kept from an earlier success because the latest fetch failed. */
-  stale: boolean;
 }
