@@ -4,8 +4,8 @@
  * It sits in the session sidebar next to the other plugins' blocks — plain single-row text,
  * no frame of its own — and is therefore on screen for as long as the sidebar is.
  *
- * Only the theme's neutral colors are used: the default text color, its muted gray and its
- * faint gray (bars are gray throughout). State is told apart by glyphs (▸ current, • normal,
+ * Only neutral grays are used: the default text color, the theme's muted gray, and a lighter
+ * gray derived from it for the spent part of a bar. State is told apart by glyphs (▸ current, • normal,
  * · no data, ! failed) and by `0%?`, never by color. Providers that cannot be queried are
  * simply not listed; failure reasons are never shown.
  */
@@ -16,8 +16,7 @@ import { For, Show, createMemo, onCleanup } from "solid-js";
 import type { CurrentModel } from "./current";
 import {
   BALANCE_LABEL,
-  BAR_EMPTY,
-  BAR_FILLED,
+  BAR_BLOCK,
   UNKNOWN_LABEL,
   UNKNOWN_PERCENT,
   WINDOW_LABELS,
@@ -49,15 +48,28 @@ const BAR_WIDTH = 37 - ROW_INDENT - LABEL_WIDTH - PERCENT_WIDTH;
 /** The bar of a provider whose quota could not be read: nothing filled. */
 const UNKNOWN_CELLS = barCells(0, BAR_WIDTH);
 
-/** The only colors the block uses: the theme's default text color and its two grays. */
+/** The only colors the block uses: the default text color, the theme's gray, and a lighter gray derived from it. */
 export interface Palette {
   text: RGBA;
   muted: RGBA;
-  faint: RGBA;
+  track: RGBA;
 }
 
+/**
+ * `color` moved halfway toward `background`: the same gray with less of it in it. Unlike a
+ * theme's separate "faint" token (which may equal the muted one) this is always visibly
+ * lighter than `color` against the surface behind it, on dark and light themes alike.
+ */
+export function lighten(color: RGBA, background: RGBA): RGBA {
+  const [r, g, b, a] = color.toInts();
+  const [br, bg, bb] = background.toInts();
+  return RGBA.fromInts(Math.round((r + br) / 2), Math.round((g + bg) / 2), Math.round((b + bb) / 2), a);
+}
+
+/** The sidebar paints `theme.background.raised.base` behind the block; bars are measured against it. */
 export function paletteOf(theme: ResolvedTheme): Palette {
-  return { text: theme.text.base, muted: theme.text.muted, faint: theme.text.faint };
+  const muted = theme.text.muted;
+  return { text: theme.text.base, muted, track: lighten(muted, theme.background.raised.base) };
 }
 
 /** Mouse activation for the header and the refresh button: primary button only. */
@@ -156,7 +168,7 @@ export function QuotaSidebar(props: {
   );
 }
 
-/** One quota line under a provider name: a label, a gray bar and a right-aligned percent. */
+/** One quota line under a provider name: a label, a gray bar (darker where quota remains) and a right-aligned percent. */
 function QuotaRow(props: { label: string; cells: { filled: number; empty: number }; percent: string; palette: Palette }) {
   return (
     <box flexDirection="row" paddingLeft={ROW_INDENT}>
@@ -165,8 +177,8 @@ function QuotaRow(props: { label: string; cells: { filled: number; empty: number
       </text>
       {/* One text with two spans: an empty stand-alone text would still occupy a column. */}
       <text flexShrink={0} wrapMode="none">
-        <span style={{ fg: props.palette.muted }}>{BAR_FILLED.repeat(props.cells.filled)}</span>
-        <span style={{ fg: props.palette.faint }}>{BAR_EMPTY.repeat(props.cells.empty)}</span>
+        <span style={{ fg: props.palette.muted }}>{BAR_BLOCK.repeat(props.cells.filled)}</span>
+        <span style={{ fg: props.palette.track }}>{BAR_BLOCK.repeat(props.cells.empty)}</span>
       </text>
       <text fg={props.palette.text} width={PERCENT_WIDTH} flexShrink={0} wrapMode="none" textAlign="right">
         {props.percent}

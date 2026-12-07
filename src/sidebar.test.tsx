@@ -6,10 +6,10 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createSignal } from "solid-js";
 
 import type { CurrentModel } from "./current";
-import { barCells, displayWidth } from "./quota/display";
+import { displayWidth } from "./quota/display";
 import type { ResolveInput } from "./quota/resolve";
 import type { ProviderQuota, QuotaWindow } from "./quota/types";
-import { QuotaSidebar, paletteOf } from "./sidebar";
+import { QuotaSidebar, lighten, paletteOf } from "./sidebar";
 import { createBalanceStore } from "./store";
 
 type Setup = Awaited<ReturnType<typeof testRender>>;
@@ -29,15 +29,17 @@ afterEach(async () => {
 const color = (r: number, g: number, b: number) => RGBA.fromInts(r, g, b, 255);
 
 /** Only the tokens `paletteOf` reads; colors are deliberately distinct to tell spans apart. */
-function themeOf(text: RGBA, muted: RGBA, faint: RGBA): ResolvedTheme {
-  return { text: { base: text, muted, faint } } as unknown as ResolvedTheme;
+function themeOf(text: RGBA, muted: RGBA, background: RGBA): ResolvedTheme {
+  return { text: { base: text, muted }, background: { raised: { base: background } } } as unknown as ResolvedTheme;
 }
 
 const base = color(255, 255, 255);
 const muted = color(170, 170, 170);
-const faint = color(119, 119, 119);
-const fakeTheme = themeOf(base, muted, faint);
-const otherTheme = themeOf(color(255, 128, 0), color(200, 130, 60), color(120, 90, 60));
+const surface = color(20, 20, 20);
+const fakeTheme = themeOf(base, muted, surface);
+const otherTheme = themeOf(color(255, 128, 0), color(200, 130, 60), color(40, 40, 40));
+/** The spent part of a bar: the theme's gray halfway to the sidebar background. */
+const track = lighten(muted, surface);
 
 const window = (kind: QuotaWindow["kind"], remainingPercent: number): QuotaWindow => ({
   kind,
@@ -84,12 +86,15 @@ const nothing = async (): Promise<ResolveInput> => ({ providers: [], integration
 const NOW = 1_700_000_000_000;
 
 const BAR_WIDTH = 24;
-/** A quota row exactly as captured, trailing padding removed: indent, label, line bar, percent. */
+/**
+ * A quota row exactly as captured, trailing padding removed: indent, label, bar, percent.
+ * Both parts of the bar are the same block glyph — they differ by gray, which a text frame
+ * cannot show — so `remaining` only decides the percent text here.
+ */
 const quotaRow = (label: string, remaining: number, percent = `${Math.floor(remaining)}%`): string => {
-  const { filled, empty } = barCells(remaining, BAR_WIDTH);
   // Labels are padded to five display columns ("额度" is one glyph pair of four).
   const padded = label + " ".repeat(5 - displayWidth(label));
-  return `  ${"  "}${padded}${"▇".repeat(filled)}${"▁".repeat(empty)}${percent.padStart(6)}`;
+  return `  ${"  "}${padded}${"▆".repeat(BAR_WIDTH)}${percent.padStart(6)}`;
 };
 const unknownRow = quotaRow("额度", 0, "0%?");
 const headerRowText = (arrow: string): string => `  ${arrow} 额度与余额${" ".repeat(BLOCK_WIDTH - 2 - 10 - 1)}↻`;
@@ -260,7 +265,7 @@ describe("QuotaSidebar rows", () => {
       quotaRow("5h", 62.5, "62%"),
       quotaRow("7d", 83.1, "83%"),
     ]);
-    expect(quotaRow("5h", 62.5, "62%")).toBe("    5h   ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▁▁▁▁▁▁▁▁▁   62%");
+    expect(quotaRow("5h", 62.5, "62%")).toBe(`    5h   ${"▆".repeat(24)}   62%`);
     for (const other of ["Kimi For Coding", "Xiaomi Token Plan", "DeepSeek"]) {
       expect(frame()).not.toContain(other);
     }
@@ -285,11 +290,11 @@ describe("QuotaSidebar rows", () => {
     const text = frame();
     expect(text).toContain("• Kimi For Coding (kimi.com)");
     expect(text).toContain(quotaRow("5h", 100));
-    // A failed request and a request without usable data both read "额度 ▁▁▁▁ 0%?".
+    // A failed request and a request without usable data both read "额度 ▆▆▆▆ 0%?".
     expect(text).toContain("! Xiaomi Token Plan (China)");
     expect(text).toContain("· OpenCode API");
     expect(lines().filter((line) => line === unknownRow)).toHaveLength(2);
-    expect(unknownRow).toBe("    额度 ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   0%?");
+    expect(unknownRow).toBe(`    额度 ${"▆".repeat(24)}   0%?`);
     // The reason is kept in the data but never shown.
     for (const secret of ["HTTP 401", "Cookie", "查询失败", "暂无额度数据"]) {
       expect(text).not.toContain(secret);
@@ -327,7 +332,7 @@ describe("QuotaSidebar rows", () => {
     expect(frame()).toContain(quotaRow("30d", 100));
     expect(frame()).toContain(unknownRow);
     // Every bar row ends on the same column, whatever its percent (the "?" of "0%?" included).
-    const ends = lines().filter((line) => /[▇▁]/.test(line)).map((line) => displayWidth(line));
+    const ends = lines().filter((line) => /▆/.test(line)).map((line) => displayWidth(line));
     expect(ends).toHaveLength(4);
     expect(new Set(ends)).toEqual(new Set([ROW_END]));
     expect(frame()).toContain("余额 ¥110.00");
@@ -399,28 +404,38 @@ describe("QuotaSidebar lifecycle and color", () => {
     expect(watchers).toHaveLength(0);
   });
 
-  test("draws bars in the two grays and everything else in default text or gray", async () => {
+  test("draws every bar as dark blocks plus lighter blocks, all gray", async () => {
     const { setup, switchTheme } = await mount({ rows: [...allCards(), row({ id: "bare", label: "Bare", windows: [window("5h", 50)] })], current: glm, expanded: true });
     const spans = () => setup.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.text !== "");
-    const allowed = [base, muted, faint];
+    const allowed = [base, muted, track];
     for (const span of spans()) {
       expect(allowed.some((color) => color.equals(span.fg)), `unexpected color on ${JSON.stringify(span.text)}`).toBe(true);
     }
-    const bars = spans().filter((span) => /^[▇▁]+$/.test(span.text));
-    // Never the default text color: the filled part is the muted gray, the track the faint one.
-    expect(bars.some((span) => span.fg.equals(base))).toBe(false);
-    expect(bars.filter((span) => span.text.includes("▇")).every((span) => span.fg.equals(muted))).toBe(true);
-    expect(bars.filter((span) => span.text.includes("▁")).every((span) => span.fg.equals(faint))).toBe(true);
+    const bars = spans().filter((span) => /^▆+$/.test(span.text));
+    // Never the default text color; the remaining quota is the theme's gray …
+    expect(bars.some((span) => span.fg.equals(muted))).toBe(true);
+    // … and the spent part the same gray lightened toward the sidebar background.
+    expect(bars.some((span) => span.fg.equals(track))).toBe(true);
+    expect(track.equals(muted)).toBe(false);
+    expect(track.toInts()).toEqual([95, 95, 95, 255]);
+    // A full bar (Kimi at 100%) is the theme's gray only; an unreadable one (MiMo) is the
+    // lighter gray only; a half-full one (Bare) is twelve of each.
+    expect(bars.filter((span) => span.text.length === 24 && span.fg.equals(muted))).toHaveLength(1);
+    expect(bars.filter((span) => span.text.length === 24 && span.fg.equals(track))).toHaveLength(1);
+    expect(bars.filter((span) => span.text.length === 12)).toHaveLength(2);
 
     // …and a theme switch recolors text and bars alike.
     await switchTheme(otherTheme);
     expect(spans().some((span) => span.text.includes("额") && span.fg.equals(otherTheme.text.base))).toBe(true);
-    expect(spans().some((span) => span.text.includes("▇") && span.fg.equals(otherTheme.text.muted))).toBe(true);
+    expect(spans().some((span) => /^▆+$/.test(span.text) && span.fg.equals(otherTheme.text.muted))).toBe(true);
   });
 });
 
 describe("paletteOf", () => {
-  test("reads only the neutral tokens", () => {
-    expect(paletteOf(fakeTheme)).toEqual({ text: base, muted, faint });
+  test("reads the default text color and the muted gray, and lightens the gray for the spent part", () => {
+    expect(paletteOf(fakeTheme)).toEqual({ text: base, muted, track });
+    // Halfway in every channel, also on a light surface (the gray grows paler, not darker).
+    expect(lighten(color(100, 100, 100), color(255, 255, 255)).toInts()).toEqual([178, 178, 178, 255]);
+    expect(lighten(color(100, 100, 100), color(0, 0, 0)).toInts()).toEqual([50, 50, 50, 255]);
   });
 });

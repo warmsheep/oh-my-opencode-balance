@@ -11,12 +11,13 @@ export const UNKNOWN_LABEL = "额度";
 export const UNKNOWN_PERCENT = "0%?";
 
 /**
- * A bar is nearly as tall as the text but not quite: the remaining quota is a solid block
- * covering the lower seven eighths of the cell, the spent part a thin baseline. The eighth
- * left free above every bar keeps stacked rows from merging into one slab.
+ * A bar is one block glyph used twice: the remaining quota in the darker gray, the spent
+ * part in a lighter one (see `paletteOf`). The glyph covers three quarters of the cell
+ * height — a little less than the text — so the quarter left free above every bar keeps
+ * stacked rows from merging into one slab. Terminal cells cannot be drawn at arbitrary
+ * heights: eighths of a row are the only steps.
  */
-export const BAR_FILLED = "▇";
-export const BAR_EMPTY = "▁";
+export const BAR_BLOCK = "▆";
 
 /**
  * How many cells of a `width`-cell bar are filled for a remaining percentage (clamped to 0–100).
